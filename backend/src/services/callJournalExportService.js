@@ -231,9 +231,19 @@ const exportJournal = async ({
     );
 
     try {
-        execFileSync('python', [SCRIPT_PATH, TEMPLATE_PATH, dataPath, outPath], {
-            stdio: 'ignore',
-        });
+        try {
+            execFileSync('python', [SCRIPT_PATH, TEMPLATE_PATH, dataPath, outPath], {
+                // stderr/stdout не глотаем — иначе причина падения скрипта не видна
+                stdio: ['ignore', 'pipe', 'pipe'],
+            });
+        } catch (err) {
+            const stderr = err && err.stderr ? String(err.stderr).trim() : '';
+            const stdout = err && err.stdout ? String(err.stdout).trim() : '';
+            throw new Error(
+                'Скрипт формирования журнала завершился ошибкой' +
+                    (stderr ? `: ${stderr}` : stdout ? `: ${stdout}` : '')
+            );
+        }
         const buffer = fs.readFileSync(outPath);
 
         let filename;

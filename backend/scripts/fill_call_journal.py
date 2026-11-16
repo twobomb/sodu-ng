@@ -55,9 +55,22 @@ data.json:
 import sys
 import json
 import math
+import re
 from copy import copy
 
 from openpyxl import load_workbook
+
+# Символы, недопустимые в XML/Excel. openpyxl при их записи бросает
+# IllegalCharacterError и ломает выгрузку — вычищаем заранее.
+ILLEGAL_CHARACTERS_RE = re.compile(r'[\000-\010]|[\013-\014]|[\016-\037]')
+
+
+def clean_text(x):
+    """Убирает недопустимые управляющие символы из строк."""
+    if isinstance(x, str):
+        return ILLEGAL_CHARACTERS_RE.sub('', x)
+    return x
+
 
 MAXC = 13           # колонки A..M
 HEADER_END = 3      # шапка занимает строки 1..3
@@ -131,8 +144,8 @@ def plain_d(call):
     Пустая строка — между адресом, описанием и ходом событий; внутри хода
     событий каждая запись — с новой строки (без пустой строки).
     """
-    addr = call.get('address') or ''
-    desc = call.get('description') or ''
+    addr = clean_text(call.get('address') or '')
+    desc = clean_text(call.get('description') or '')
     events = call.get('events') or []
 
     blocks = []
@@ -143,8 +156,8 @@ def plain_d(call):
     if events:
         ev_block = []
         for ev in events:
-            at = ev.get('at') or ''
-            txt = ev.get('text') or ''
+            at = clean_text(ev.get('at') or '')
+            txt = clean_text(ev.get('text') or '')
             ev_block.append(('%s — %s' % (at, txt)) if at else txt)
         blocks.append(ev_block)
 
@@ -213,6 +226,7 @@ def main():
         """
         if x is None:
             return None
+        x = clean_text(x)
         if isinstance(x, str):
             return x if x != '' else None
         return x
@@ -231,7 +245,7 @@ def main():
         # Строка даты (A..M объединены)
         apply_row(ws, row, st_date, False)
         ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=MAXC)
-        ws.cell(row, 1).value = day.get('date', '')
+        ws.cell(row, 1).value = cellval(day.get('date', ''))
         row += 1
 
         # Блоки вызовов
@@ -274,7 +288,7 @@ def main():
                 mb = start + h - 1
                 ws.merge_cells(start_row=mt, start_column=8,
                                end_row=mb, end_column=11)
-                ws.cell(mt, 8).value = call['means']
+                ws.cell(mt, 8).value = clean_text(call['means'])
 
             # Высота блока под содержимое D (ячейка обрезала текст)
             need = estimate_d_pt(call, d_width, font_sz)
@@ -309,7 +323,7 @@ def main():
                        .replace('%ПРОВЕРИЛ_ЗВАНИЕ%', f.get('proveril_zvanie', '') or '')
                        .replace('%ПРОВЕРИЛ_ФИО%', f.get('proveril_fio', '') or '')
                 )
-                cell.value = val if val != '' else None
+                cell.value = clean_text(val) if val != '' else None
     for ref in bottom_merges:
         ws.merge_cells(shift_ref(ref, off))
 

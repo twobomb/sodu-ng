@@ -19,10 +19,21 @@ data.json:
 """
 import sys
 import json
+import re
 from copy import copy
 
 from openpyxl import load_workbook
 from openpyxl.styles import PatternFill
+
+# Символы, недопустимые в XML/Excel — openpyxl падает (IllegalCharacterError),
+# если записать строку с ними. Вычищаем заранее.
+ILLEGAL_CHARACTERS_RE = re.compile(r'[\000-\010]|[\013-\014]|[\016-\037]')
+
+
+def clean_text(x):
+    if isinstance(x, str):
+        return ILLEGAL_CHARACTERS_RE.sub('', x)
+    return x
 
 RED_FILL = PatternFill(fill_type='solid', start_color='FFFF0000', end_color='FFFF0000')
 
@@ -123,11 +134,11 @@ def main():
               'subtotal': st_sub, 'grand': st_grand}[t]
         apply_row(ws, row, st, False)
         if dr.get('text') is not None:
-            ws.cell(row, 1).value = dr['text']
+            ws.cell(row, 1).value = clean_text(dr['text'])
         if dr.get('col2') is not None:
-            ws.cell(row, 2).value = dr['col2']
+            ws.cell(row, 2).value = clean_text(dr['col2'])
         for k, v in (dr.get('values') or {}).items():
-            ws.cell(row, int(k)).value = v
+            ws.cell(row, int(k)).value = clean_text(v)
         # Строка подразделения, у которой нет строевой или она черновик — красная заливка
         if dr.get('red'):
             for c in range(3, MAXC + 1):
@@ -153,7 +164,7 @@ def main():
             cell = ws.cell(r, c)
             val = cell.value
             if isinstance(val, str):
-                cell.value = (
+                cell.value = clean_text(
                     val.replace('%ДОЛЖНОСТЬ_И_ФИО_НАЧ_ДЕЖ_СМЕНЫ%', D.get('officers', {}).get('nach', '') or '')
                     .replace('%ДОЛЖНОСТЬ_И_ФИО_СТ_ПОМОЩНИКА%', D.get('officers', {}).get('st', '') or '')
                     .replace('%ДОЛЖНОСТЬ_И_ФИО_ПОМОЩНИКА%', D.get('officers', {}).get('pom', '') or '')
@@ -169,7 +180,7 @@ def main():
             cell = ws.cell(r, c)
             v = cell.value
             if isinstance(v, str) and '%ТЕК_ДАТА%' in v:
-                cell.value = v.replace('%ТЕК_ДАТА%', ru)
+                cell.value = clean_text(v.replace('%ТЕК_ДАТА%', ru))
 
     wb.save(out)
     print('OK')
