@@ -11,6 +11,7 @@ const {
     createCall,
     updateCall,
     deleteCall,
+    updateCallIdentity,
     setCallStatus,
     setCallUnits,
     addCallEvent,
@@ -81,6 +82,8 @@ router.post('/', requirePermission('calls.create'), createCall);
 
 // ----- Редактирование -----
 router.put('/:id', requireCallUpdate, updateCall);
+// Идентификатор и цвет вызова — отдельным запросом, только с правом calls.edit_identity
+router.put('/:id/identity', requirePermission('calls.edit_identity'), updateCallIdentity);
 // Удаление вызова — только с правом calls.delete
 router.delete('/:id', requirePermission('calls.delete'), deleteCall);
 router.get('/:id/departments', requirePermission('calls.view'), getCallDepartments);

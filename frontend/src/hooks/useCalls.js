@@ -107,6 +107,15 @@ export const useDeleteCall = () => {
     });
 };
 
+// Изменение идентификатора (названия) и цвета вызова
+export const useUpdateCallIdentity = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, data }) => api.updateCallIdentity(id, data),
+        onSuccess: () => invalidateCalls(qc),
+    });
+};
+
 export const useSetCallStatus = () => {
     const qc = useQueryClient();
     return useMutation({

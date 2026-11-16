@@ -365,17 +365,20 @@ const generateCode = (() => {
 const generateCallId = generateCode;
 
 // ============================================================
-// Гарантируем словесный идентификатор и цвет для вызова.
-// Сохраняет уже записанные значения, для старых записей вычисляет на лету.
+// Идентификатор и цвет вызова.
+// Идентификатор больше НЕ генерируется: у новых вызовов он равен
+// «НОВЫЙ ВЫЗОВ», а дальше задаётся пользователем вручную (право
+// calls.edit_identity). Цвет по умолчанию — детерминированный по номеру.
 // ============================================================
+const NEW_CALL_CODE = 'НОВЫЙ ВЫЗОВ';
+const DEFAULT_COLOR = '#e42525';
+
 const decorateCall = (call) => {
     if (!call) return call;
     const n = Number(call.number);
     const ok = Number.isInteger(n) && n >= 1;
-    if (ok && (!call.call_code || !call.color)) {
-        call.call_code = generateCallId(n);
-        call.color = colorFor(n);
-    }
+    if (!call.call_code) call.call_code = NEW_CALL_CODE;
+    if (!call.color) call.color = ok ? colorFor(n) : DEFAULT_COLOR;
     return call;
 };
 
@@ -384,4 +387,6 @@ module.exports = {
     generateCallId,
     generateCode,
     decorateCall,
+    NEW_CALL_CODE,
+    DEFAULT_COLOR,
 };

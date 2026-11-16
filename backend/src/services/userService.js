@@ -57,7 +57,7 @@ const getUserById = async (id) => {
  * @param {Object} data - { username, password, role, can_view_all, departmentIds }
  * @returns {Object} созданный пользователь (без пароля)
  */
-const createUser = async ({ username, password, role, can_view_all = false, departmentIds = [] }) => {
+const createUser = async ({ username, password, role, can_view_all = false, departmentIds = [], password_expires_at }) => {
     // Проверка сложности пароля по действующей политике
     const policyKey = await securityService.getPolicyKey();
     const policyCheck = securityService.validatePassword(password, policyKey);
@@ -69,8 +69,17 @@ const createUser = async ({ username, password, role, can_view_all = false, depa
 
     const hashed = await bcrypt.hash(password, SALT_ROUNDS);
     const userId = uuidv4();
-    // Срок действия пароля считаем от текущего момента
-    const expiresAt = securityService.computeExpiresAt(await securityService.getExpiryDays());
+    // Срок действия пароля: если администратор задал вручную — берём его,
+    // иначе считаем автоматически по политике от текущего момента.
+    const hasExplicitExpiry =
+        password_expires_at !== undefined && password_expires_at !== null && password_expires_at !== '';
+    let expiresAt;
+    if (hasExplicitExpiry) {
+        const d = new Date(password_expires_at);
+        expiresAt = isNaN(d.getTime()) ? null : d;
+    } else {
+        expiresAt = securityService.computeExpiresAt(await securityService.getExpiryDays());
+    }
 
     // Начинаем транзакцию
     const client = await pool.connect();

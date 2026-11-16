@@ -1,6 +1,6 @@
 const pool = require('../db/pool');
 const { v4: uuidv4 } = require('uuid');
-const { colorFor, generateCallId, decorateCall } = require('../utils/callIdentity');
+const { colorFor, decorateCall, NEW_CALL_CODE, DEFAULT_COLOR } = require('../utils/callIdentity');
 const { CALL_TYPES, CALL_RANKS, CALL_STATUSES } = require('../config/callEnums');
 const { buildSampleWhere } = require('./callQueryBuilder');
 
@@ -356,15 +356,18 @@ const createCall = async (userId, canViewAll) => {
         }
     }
 
-    // Детерминированный словесный идентификатор и цвет по порядковому номеру.
+    // Новому вызову сразу ставим идентификатор «НОВЫЙ ВЫЗОВ» и цвет по номеру.
+    // Идентификатор больше не генерируется — его задаёт пользователь вручную.
     const numRes = await pool.query('SELECT number FROM calls WHERE id = $1', [id]);
     const number = Number(numRes.rows[0].number);
-    if (Number.isInteger(number) && number >= 1) {
-        await pool.query(
-            `UPDATE calls SET call_code = $1, color = $2 WHERE id = $3`,
-            [generateCallId(number), colorFor(number), id]
-        );
-    }
+    await pool.query(
+        `UPDATE calls SET call_code = $1, color = $2 WHERE id = $3`,
+        [
+            NEW_CALL_CODE,
+            Number.isInteger(number) && number >= 1 ? colorFor(number) : DEFAULT_COLOR,
+            id,
+        ]
+    );
 
     const call = await getCallById(id);
     // Подразделения, привязанные к вызову — по ним определяем, кому он виден
@@ -585,6 +588,20 @@ const deleteCall = async (id) => {
     return res.rows.length > 0;
 };
 
+// ============================================================
+// ИДЕНТИФИКАТОР И ЦВЕТ ВЫЗОВА (ручное редактирование)
+// ============================================================
+const updateCallIdentity = async (id, { call_code, color }) => {
+    const res = await pool.query(
+        `UPDATE calls SET call_code = $1, color = $2, updated_at = NOW()
+         WHERE id = $3
+         RETURNING id`,
+        [call_code, color || null, id]
+    );
+    if (!res.rows.length) return null;
+    return getCallById(id);
+};
+
 module.exports = {
     CALL_TYPES,
     CALL_RANKS,
@@ -599,6 +616,7 @@ module.exports = {
     createCall,
     updateCall,
     deleteCall,
+    updateCallIdentity,
     setCallStatus,
     setCallUnits,
     addCallEvent,

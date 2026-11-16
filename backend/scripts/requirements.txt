@@ -1,0 +1,10 @@
+# Python-зависимости для выгрузок в Excel.
+# Ставятся скриптом backend/scripts/install-python-deps.sh
+# (или вручную: pip install -r backend/scripts/requirements.txt).
+#
+# Формат .xlsx (журнал вызовов, ТПСГ):
+openpyxl
+# Формат .xls (суточная ведомость, строевая записка):
+xlwt
+xlrd
+xlutils

@@ -124,6 +124,12 @@ const setStatusSchema = Joi.object({
     status: Joi.string().valid(...CALL_STATUSES).required(),
 });
 
+// Идентификатор (название) и цвет вызова — ручное редактирование
+const identitySchema = Joi.object({
+    call_code: Joi.string().trim().min(1).max(100).required(),
+    color: Joi.string().pattern(/^#[0-9a-fA-F]{6}$/).allow('', null),
+});
+
 const setUnitsSchema = Joi.object({
     unit_ids: Joi.array().items(Joi.string().uuid()).default([]),
 });
@@ -794,6 +800,65 @@ const deleteCall = asyncHandler(async (req, res) => {
     }
 });
 
+// ============================================================
+// PUT /api/calls/:id/identity — идентификатор и цвет вызова
+// (право calls.edit_identity; сохраняется отдельно от полей карточки)
+// ============================================================
+const updateCallIdentity = asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const { error, value } = identitySchema.validate(req.body);
+    if (error) return res.status(400).json({ error: error.details[0].message });
+
+    try {
+        const call = await callService.getCallById(id);
+        if (!call) return res.status(404).json({ error: 'Вызов не найден' });
+
+        // Доступ к карточке
+        if (!req.user.can_view_all) {
+            const depts = await callService.getUserDepartmentIds(req.user.id);
+            const vis = await pool.query(
+                `SELECT 1 FROM call_departments
+                 WHERE call_id = $1 AND department_id = ANY($2) LIMIT 1`,
+                [id, depts]
+            );
+            if (!vis.rows.length) {
+                return res.status(403).json({ error: 'Нет доступа к этому вызову' });
+            }
+        }
+
+        const updated = await callService.updateCallIdentity(id, value);
+
+        // История: что именно изменилось
+        const changes = [];
+        if (call.call_code !== value.call_code) {
+            changes.push(`идентификатор: «${call.call_code || ''}» → «${value.call_code}»`);
+        }
+        if (value.color && call.color !== value.color) {
+            changes.push(`цвет: ${call.color || '—'} → ${value.color}`);
+        }
+        await callHistoryService.addEntry({
+            callId: id,
+            userId: req.user.id,
+            username: req.user.username,
+            action: callHistoryService.ACTIONS.IDENTITY,
+            note: changes.length
+                ? `Изменён идентификатор вызова (${changes.join('; ')})`
+                : 'Идентификатор вызова сохранён',
+        });
+
+        const io = req.app.get('io');
+        emitForceRefresh(io, 'calls');
+        res.json(updated);
+    } catch (err) {
+        logger.error(`Ошибка изменения идентификатора вызова ${id}: ` + err.message, {
+            stack: err.stack,
+            body: req.body,
+            user: req.user?.id,
+        });
+        res.status(500).json({ error: err.message || 'Ошибка изменения идентификатора' });
+    }
+});
+
 module.exports = {
     getCalls,
     getMonitorCalls,
@@ -803,6 +868,7 @@ module.exports = {
     createCall,
     updateCall,
     deleteCall,
+    updateCallIdentity,
     setCallStatus,
     setCallUnits,
     addCallEvent,

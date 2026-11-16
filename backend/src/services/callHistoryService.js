@@ -14,6 +14,7 @@ const ACTIONS = {
     UNITS: 'units',
     EVENTS: 'events',
     ACCESS: 'access',
+    IDENTITY: 'identity',
 };
 
 // Названия статусов вызова (совпадают с подписями в интерфейсе)

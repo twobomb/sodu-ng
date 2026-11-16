@@ -197,12 +197,17 @@ const UserForm = ({
             payload.password = formData.password;
         }
 
-        // Дату истечения пароля отправляем только если её действительно изменили
+        // Дата истечения пароля: при создании — если задана вручную;
+        // при редактировании — только если её действительно изменили.
         const originalExpiry = toLocalInput(initialData?.password_expires_at);
-        if (isEditMode && formData.password_expires_at !== originalExpiry) {
-            payload.password_expires_at = formData.password_expires_at
-                ? toIso(formData.password_expires_at)
-                : null;
+        if (isEditMode) {
+            if (formData.password_expires_at !== originalExpiry) {
+                payload.password_expires_at = formData.password_expires_at
+                    ? toIso(formData.password_expires_at)
+                    : null;
+            }
+        } else if (formData.password_expires_at) {
+            payload.password_expires_at = toIso(formData.password_expires_at);
         }
 
         onSubmit(payload);
@@ -289,26 +294,25 @@ const UserForm = ({
                             </p>
                         </div>
 
-                        {/* Дата истечения пароля (только при редактировании) */}
-                        {isEdit && (
-                            <div className="space-y-2">
-                                <Label htmlFor="password_expires_at">
-                                    Срок действия пароля до
-                                </Label>
-                                <Input
-                                    id="password_expires_at"
-                                    name="password_expires_at"
-                                    type="datetime-local"
-                                    value={formData.password_expires_at || ''}
-                                    onChange={handleChange}
-                                    className="rounded-lg"
-                                />
-                                <p className="text-[11px] text-slate-500">
-                                    Пусто — срок не ограничен. Если дату не менять вручную,
-                                    при смене пароля срок пересчитается автоматически.
-                                </p>
-                            </div>
-                        )}
+                        {/* Дата истечения пароля */}
+                        <div className="space-y-2">
+                            <Label htmlFor="password_expires_at">
+                                Срок действия пароля до
+                            </Label>
+                            <Input
+                                id="password_expires_at"
+                                name="password_expires_at"
+                                type="datetime-local"
+                                value={formData.password_expires_at || ''}
+                                onChange={handleChange}
+                                className="rounded-lg"
+                            />
+                            <p className="text-[11px] text-slate-500">
+                                {isEdit
+                                    ? 'Пусто — срок не ограничен. Если дату не менять вручную, при смене пароля срок пересчитается автоматически.'
+                                    : 'Пусто — срок будет рассчитан автоматически по политике пароля. Можно задать дату вручную.'}
+                            </p>
+                        </div>
 
                         {/* Роль */}
                         <div className="space-y-2">

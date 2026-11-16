@@ -66,6 +66,9 @@ const createUserSchema = Joi.object({
     role: Joi.string().max(50).required(),
     can_view_all: Joi.boolean().default(false),
     departmentIds: Joi.array().items(Joi.string().uuid()).default([]),
+    // Срок действия пароля, задаваемый администратором вручную
+    // (пустая строка / null — рассчитать автоматически по политике)
+    password_expires_at: Joi.string().allow('', null),
 });
 
 const updateUserSchema = Joi.object({

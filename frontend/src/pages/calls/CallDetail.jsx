@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useBlocker } from 'react-router-dom';
-import { useCall, useMunicipalities, useUpdateCall, useDeleteCall, useSetCallStatus, useSetCallUnits, useAddCallEvent, useDeleteCallEvent, useCallDepartments, useSetCallDepartments, useEventTemplates, useCreateEventTemplate, useDeleteEventTemplate, useObjectTemplates, useCreateObjectTemplate, useDeleteObjectTemplate, useCallHistory } from '../../hooks/useCalls';
+import { useCall, useMunicipalities, useUpdateCall, useDeleteCall, useUpdateCallIdentity, useSetCallStatus, useSetCallUnits, useAddCallEvent, useDeleteCallEvent, useCallDepartments, useSetCallDepartments, useEventTemplates, useCreateEventTemplate, useDeleteEventTemplate, useObjectTemplates, useCreateObjectTemplate, useDeleteObjectTemplate, useCallHistory } from '../../hooks/useCalls';
 import { useUnits, useUnitStatuses, useChangeUnitStatus, useAvailableCalls } from '../../hooks/useUnits';
 import { useDepartments } from '../../hooks/useDepartments';
 import { useAuth } from '../../context/AuthContext';
@@ -21,6 +21,7 @@ import { buildMapUrl } from '../../lib/mapLink';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import VictimsGroup from '../../components/calls/VictimsGroup';
 import ObjectParamsBlock from '../../components/calls/ObjectParamsBlock';
+import CallIdentityDialog from '../../components/calls/CallIdentityDialog';
 import {
     Dialog,
     DialogContent,
@@ -38,7 +39,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { ArrowLeft, Save, Plus, Trash2, Loader2, Siren, User, ChevronDown, Shield, Search, Map as MapIcon, Globe, History } from 'lucide-react';
+import { ArrowLeft, Save, Plus, Trash2, Loader2, Siren, User, ChevronDown, Shield, Search, Map as MapIcon, Globe, History, Pencil } from 'lucide-react';
 
 // Поля-даты вызова (в БД — timestamptz)
 const DATETIME_FIELDS = [
@@ -72,6 +73,7 @@ const HISTORY_ACTION_META = {
     units: { label: 'Техника', cls: 'bg-sky-100 text-sky-700 border-sky-200' },
     events: { label: 'Ход событий', cls: 'bg-violet-100 text-violet-700 border-violet-200' },
     access: { label: 'Доступ', cls: 'bg-indigo-100 text-indigo-700 border-indigo-200' },
+    identity: { label: 'Идентификатор', cls: 'bg-teal-100 text-teal-700 border-teal-200' },
 };
 
 // Поля-числа пострадавших
@@ -406,6 +408,7 @@ const CallDetail = () => {
 
     const updateCall = useUpdateCall();
     const deleteCall = useDeleteCall();
+    const updateIdentity = useUpdateCallIdentity();
     const setStatus = useSetCallStatus();
     const setUnits = useSetCallUnits();
     const addEvent = useAddCallEvent();
@@ -433,6 +436,8 @@ const CallDetail = () => {
     const canManageObjectParams = isDeveloper || has('calls.manage_object_params');
     // Право удаления вызовов
     const canDeleteCall = has('calls.delete');
+    // Право редактирования идентификатора и цвета вызова
+    const canEditIdentity = has('calls.edit_identity');
 
     // ---------- Форма (локальное редактирование) ----------
     const [formData, setFormData] = useState(EMPTY_FORM);
@@ -440,6 +445,9 @@ const CallDetail = () => {
     const [formError, setFormError] = useState('');
     // Подтверждение удаления вызова
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    // Диалог редактирования идентификатора/цвета вызова
+    const [identityOpen, setIdentityOpen] = useState(false);
+    const [identityError, setIdentityError] = useState('');
 
     // Настройки СОДУ (глобальные): карта и автодополнение адреса
     const { data: soduSettings } = useSoduSettings();
@@ -1145,7 +1153,7 @@ const CallDetail = () => {
 </span>
                             </span>
                         )}
-                        {call.call_code && (
+                        {(call.call_code || canEditIdentity) && (
                             <span
                                 className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700"
                                 title={`Вызов №${call.number}`}
@@ -1154,7 +1162,20 @@ const CallDetail = () => {
                                     className="inline-block h-3.5 w-3.5 rounded-sm border border-slate-300"
                                     style={{ backgroundColor: call.color || '#e42525' }}
                                 />
-                                {call.call_code}
+                                {call.call_code || '—'}
+                                {canEditIdentity && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setIdentityError('');
+                                            setIdentityOpen(true);
+                                        }}
+                                        className="ml-0.5 text-slate-400 hover:text-orange-600"
+                                        title="Изменить идентификатор и цвет"
+                                    >
+                                        <Pencil className="h-3.5 w-3.5" />
+                                    </button>
+                                )}
                             </span>
                         )}
                     </div>
@@ -2020,6 +2041,31 @@ const CallDetail = () => {
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
+
+            {/* Редактирование идентификатора и цвета вызова */}
+            <CallIdentityDialog
+                open={identityOpen}
+                onOpenChange={(o) => {
+                    setIdentityOpen(o);
+                    if (!o) setIdentityError('');
+                }}
+                call={call}
+                pending={updateIdentity.isPending}
+                error={identityError}
+                onSubmit={(data) => {
+                    setIdentityError('');
+                    updateIdentity.mutate(
+                        { id: call.id, data },
+                        {
+                            onSuccess: () => setIdentityOpen(false),
+                            onError: (e) =>
+                                setIdentityError(
+                                    e?.response?.data?.error || 'Ошибка сохранения идентификатора'
+                                ),
+                        }
+                    );
+                }}
+            />
 
             {/* Подтверждение удаления вызова */}
             <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
