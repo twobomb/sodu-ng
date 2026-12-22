@@ -21,7 +21,7 @@ const invalidateCalls = (queryClient) =>
 // ============================================================
 export const useCalls = (filters = {}) => {
     const clean = {};
-    for (const k of ['status', 'type', 'municipality', 'search', 'date_from', 'date_to', 'created_from', 'created_to', 'received_from', 'received_to', 'page', 'pageSize', 'sample', 'sample_id']) {
+    for (const k of ['status', 'type', 'municipality', 'search', 'created_from', 'created_to', 'received_from', 'received_to', 'closed_from', 'closed_to', 'page', 'pageSize', 'sample', 'sample_id']) {
         if (filters[k] !== undefined && filters[k] !== '' && filters[k] !== null) {
             clean[k] = filters[k];
         }
@@ -107,11 +107,29 @@ export const useDeleteCall = () => {
     });
 };
 
+// Восстановление удалённого вызова (право calls.restore)
+export const useRestoreCall = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (id) => api.restoreCall(id),
+        onSuccess: () => invalidateCalls(qc),
+    });
+};
+
 // Изменение идентификатора (названия) и цвета вызова
 export const useUpdateCallIdentity = () => {
     const qc = useQueryClient();
     return useMutation({
         mutationFn: ({ id, data }) => api.updateCallIdentity(id, data),
+        onSuccess: () => invalidateCalls(qc),
+    });
+};
+
+// Изменение даты закрытия вызова (право calls.edit_close_date)
+export const useUpdateCallCloseDate = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, data }) => api.updateCallCloseDate(id, data),
         onSuccess: () => invalidateCalls(qc),
     });
 };
@@ -167,6 +185,32 @@ export const useSetCallDepartments = () => {
             qc.invalidateQueries(['call-departments', vars.id]);
             invalidateCalls(qc);
         },
+    });
+};
+
+// ============================================================
+// ЦВЕТА ВЫЗОВОВ (системные 7 цветов + дополнительные)
+// ============================================================
+export const useCallColors = () =>
+    useQuery({
+        queryKey: ['call-colors'],
+        queryFn: () => api.getCallColors().then((r) => r.data),
+        staleTime: 60 * 1000,
+    });
+
+export const useCreateCallColor = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (data) => api.createCallColor(data),
+        onSuccess: () => qc.invalidateQueries(['call-colors']),
+    });
+};
+
+export const useDeleteCallColor = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (id) => api.deleteCallColor(id),
+        onSuccess: () => qc.invalidateQueries(['call-colors']),
     });
 };
 

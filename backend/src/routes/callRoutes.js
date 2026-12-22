@@ -11,7 +11,9 @@ const {
     createCall,
     updateCall,
     deleteCall,
+    restoreCall,
     updateCallIdentity,
+    updateCallCloseDate,
     setCallStatus,
     setCallUnits,
     addCallEvent,
@@ -84,8 +86,12 @@ router.post('/', requirePermission('calls.create'), createCall);
 router.put('/:id', requireCallUpdate, updateCall);
 // Идентификатор и цвет вызова — отдельным запросом, только с правом calls.edit_identity
 router.put('/:id/identity', requirePermission('calls.edit_identity'), updateCallIdentity);
-// Удаление вызова — только с правом calls.delete
+// Дата закрытия вызова — только с правом calls.edit_close_date
+router.put('/:id/close-date', requirePermission('calls.edit_close_date'), updateCallCloseDate);
+// Удаление вызова — только с правом calls.delete (вызов переводится в статус «Удалён»)
 router.delete('/:id', requirePermission('calls.delete'), deleteCall);
+// Восстановление удалённого вызова — только с правом calls.restore
+router.post('/:id/restore', requirePermission('calls.restore'), restoreCall);
 router.get('/:id/departments', requirePermission('calls.view'), getCallDepartments);
 // История редактирования карточки — только просмотр
 router.get('/:id/history', requirePermission('calls.view'), getCallHistory);

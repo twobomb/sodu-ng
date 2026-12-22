@@ -173,13 +173,48 @@ const UnitsList = () => {
         [types]
     );
 
+    // Порядок подразделений — как в дереве на странице «Подразделения»:
+    // корневые → их дети, внутри уровня — sort_order, затем название.
+    // Именно этот порядок определяет последовательность групп техники.
+    const deptOrderList = useMemo(() => {
+        const list = [...departments].sort(
+            (a, b) =>
+                (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
+                String(a.name || '').localeCompare(String(b.name || ''), 'ru')
+        );
+        const ids = new Set(list.map((d) => d.id));
+        const childrenMap = new Map();
+        const roots = [];
+        for (const d of list) {
+            if (d.parent_id && ids.has(d.parent_id)) {
+                if (!childrenMap.has(d.parent_id)) childrenMap.set(d.parent_id, []);
+                childrenMap.get(d.parent_id).push(d);
+            } else {
+                roots.push(d);
+            }
+        }
+        const order = [];
+        const walk = (nodes) => {
+            for (const n of nodes) {
+                order.push(n);
+                walk(childrenMap.get(n.id) || []);
+            }
+        };
+        walk(roots);
+        return order;
+    }, [departments]);
+
     const filteredUnits = useMemo(() => {
         return units.filter((unit) => {
             const q = searchTerm.toLowerCase();
             const matchesSearch =
                 unit.name?.toLowerCase().includes(q) ||
                 unit.plate_number?.toLowerCase().includes(q) ||
-                unit.type_short_name?.toLowerCase().includes(q);
+                unit.type_short_name?.toLowerCase().includes(q) ||
+                unit.type_name?.toLowerCase().includes(q) ||
+                // Поиск по названию подразделения, к которому относится техника
+                unit.department_name?.toLowerCase().includes(q) ||
+                (unit.squad_number ? `отделение ${unit.squad_number}`.includes(q) : false);
             const matchesStatus =
                 statusFilter === 'all' || unit.status_id === statusFilter;
             const matchesDept =
@@ -209,8 +244,12 @@ const UnitsList = () => {
             }
             map.get(u.department_id).units.push(u);
         }
-        return [...map.values()];
-    }, [localUnits]);
+        // Группы — в порядке подразделений (как в дереве на странице «Подразделения»).
+        // Подразделения, которых нет в доступном дереве, идут в конце.
+        const deptIndex = new Map(deptOrderList.map((d, i) => [d.id, i]));
+        const idxOf = (id) => (deptIndex.has(id) ? deptIndex.get(id) : Number.MAX_SAFE_INTEGER);
+        return [...map.values()].sort((a, b) => idxOf(a.id) - idxOf(b.id));
+    }, [localUnits, deptOrderList]);
 
     // Количество привязанного л/с по единицам техники
     const personnelCountByUnit = useMemo(() => {
@@ -348,7 +387,7 @@ const UnitsList = () => {
                 <div className="relative flex-1 min-w-[200px]">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                     <Input
-                        placeholder="Поиск по названию, госномеру или типу..."
+                        placeholder="Поиск по названию, госномеру, типу или подразделению..."
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
                         className="pl-10 rounded-lg"
@@ -456,6 +495,14 @@ const UnitsList = () => {
                                                             </Badge>
                                                         )}
                                                         <span className="font-mono">{unit.plate_number || '—'}</span>
+                                                        {unit.squad_number && (
+                                                            <span
+                                                                className="text-slate-500"
+                                                                title="Отделение"
+                                                            >
+                                                                Отделение №{unit.squad_number}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 </div>
                                                 <div className="flex items-center gap-1 flex-shrink-0">

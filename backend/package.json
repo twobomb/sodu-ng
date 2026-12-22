@@ -9,7 +9,8 @@
     "migrate:create": "node-pg-migrate create --config migrate.config.js",
     "migrate:up": "node-pg-migrate up --config migrate.config.js",
     "migrate:down": "node-pg-migrate down --config migrate.config.js",
-    "create-admin": "node scripts/createAdmin.js"
+    "create-admin": "node scripts/createAdmin.js",
+    "fias:backfill-lower": "node scripts/fiasBackfillLower.js"
   },
   "keywords": [],
   "author": "",

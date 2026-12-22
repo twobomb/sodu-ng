@@ -43,7 +43,7 @@ const update = async (id, data) => {
 
 const remove = async (id) => {
     const used = await pool.query(
-        `SELECT COUNT(*)::int AS n FROM calls WHERE not_accounted_reason_id = $1`,
+        `SELECT COUNT(*)::int AS n FROM calls WHERE not_accounted_reason_id = $1 AND status <> 'deleted'`,
         [id]
     );
     if (used.rows[0].n > 0) {

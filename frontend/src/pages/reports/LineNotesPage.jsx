@@ -41,6 +41,36 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { Loader2, Save, FileText, Truck, CheckCircle2, RotateCcw, Search, Building2, Copy, Download } from 'lucide-react';
 import { toast } from 'sonner';
 
+// Введённые в диалоге выгрузки строевой ТПСГ должности/ФИО запоминаются
+// для пользователя (localStorage) и подставляются при следующем открытии.
+const tpsgOfficersKey = (userId) => `lineNotesTpsgOfficers:${userId || 'anonymous'}`;
+
+const EMPTY_TPSG_OFFICERS = { nach: '', st: '', pom: '', disp: '' };
+
+const readTpsgOfficers = (userId) => {
+    try {
+        const raw = localStorage.getItem(tpsgOfficersKey(userId));
+        if (!raw) return null;
+        const p = JSON.parse(raw);
+        return {
+            nach: typeof p?.nach === 'string' ? p.nach : '',
+            st: typeof p?.st === 'string' ? p.st : '',
+            pom: typeof p?.pom === 'string' ? p.pom : '',
+            disp: typeof p?.disp === 'string' ? p.disp : '',
+        };
+    } catch {
+        return null;
+    }
+};
+
+const writeTpsgOfficers = (userId, officers) => {
+    try {
+        localStorage.setItem(tpsgOfficersKey(userId), JSON.stringify(officers));
+    } catch {
+        // localStorage может быть недоступен — просто не запоминаем
+    }
+};
+
 // ------------------------------------------------------------
 // Константы
 // ------------------------------------------------------------
@@ -835,24 +865,22 @@ const LineNotesPage = () => {
     // —— Выгрузка строевой ТПСГ (компактный шаблон) ——
     const tpsgMut = useExportLineNotesTpsg();
     const [tpsgOpen, setTpsgOpen] = useState(false);
-    const [tpsgOfficers, setTpsgOfficers] = useState({
-        nach: '',
-        st: '',
-        pom: '',
-        disp: '',
-    });
+    const [tpsgOfficers, setTpsgOfficers] = useState(EMPTY_TPSG_OFFICERS);
     const tpsgSet = (k, v) => setTpsgOfficers((prev) => ({ ...prev, [k]: v }));
 
     const handleTpsgSave = async () => {
+        const officers = {
+            nach: tpsgOfficers.nach.trim(),
+            st: tpsgOfficers.st.trim(),
+            pom: tpsgOfficers.pom.trim(),
+            disp: tpsgOfficers.disp.trim(),
+        };
+        // Запоминаем введённые данные для этого пользователя
+        writeTpsgOfficers(user?.id, officers);
         try {
             const res = await tpsgMut.mutateAsync({
                 date: dateStr,
-                officers: {
-                    nach: tpsgOfficers.nach.trim(),
-                    st: tpsgOfficers.st.trim(),
-                    pom: tpsgOfficers.pom.trim(),
-                    disp: tpsgOfficers.disp.trim(),
-                },
+                officers,
             });
             const { base64, filename } = res.data;
             const binary = atob(base64);
@@ -1149,7 +1177,10 @@ const LineNotesPage = () => {
                             <Button
                                 variant="outline"
                                 onClick={() => {
-                                    setTpsgOfficers({ nach: '', st: '', pom: '', disp: '' });
+                                    // Подставляем данные, которые пользователь вводил в прошлый раз
+                                    setTpsgOfficers(
+                                        readTpsgOfficers(user?.id) || { ...EMPTY_TPSG_OFFICERS }
+                                    );
                                     setTpsgOpen(true);
                                 }}
                                 disabled={tpsgMut.isPending}
@@ -1341,7 +1372,14 @@ const LineNotesPage = () => {
                     </AlertDialogContent>
                 </AlertDialog>
 
-                <AlertDialog open={tpsgOpen} onOpenChange={setTpsgOpen}>
+                <AlertDialog
+                    open={tpsgOpen}
+                    onOpenChange={(open) => {
+                        // Закрытие без выгрузки — тоже запоминаем введённые данные
+                        if (!open) writeTpsgOfficers(user?.id, tpsgOfficers);
+                        setTpsgOpen(open);
+                    }}
+                >
                     <AlertDialogContent className="lg:max-w-2xl rounded-2xl">
                         <AlertDialogHeader>
                             <AlertDialogTitle>Выгрузка строевой ТПСГ</AlertDialogTitle>

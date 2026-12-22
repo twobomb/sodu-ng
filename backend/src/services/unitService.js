@@ -24,7 +24,6 @@ const SELECT_UNIT_BASE = `
   cl.type      AS call_type,
   cl.call_code AS call_code,
   cl.color     AS call_color,
-  cl.incident_at AS call_incident_at,
   cl.address   AS call_address
 `;
 
@@ -145,7 +144,6 @@ const updateUnit = async (id, data, actorId = null) => {
         'plate_number',
         'type_id',
         'department_id',
-        'squad_number',
         'show_in_grid',
     ];
 
@@ -182,6 +180,7 @@ const eventTextForStatus = (statusName, unitName) => {
     if (statusName.includes('В дороге')) return `${unitName} выехала к месту вызова`;
     if (statusName.includes('На месте')) return `${unitName} прибыла на место вызова`;
     if (statusName.includes('Возвращается')) return `${unitName} возвращается с места вызова`;
+    if (statusName.includes('Отбой')) return `${unitName}: отбой (выезд отменён)`;
     return `${unitName}: ${statusName}`;
 };
 
@@ -314,6 +313,16 @@ const updateMetrics = async (unitId, values, actorId) => {
     const historyRows = [];
     let idx = 1;
 
+    // Отделение — не показатель: сохраняется вместе с показателями,
+    // но в историю показателей не пишется.
+    if (values.squad_number !== undefined) {
+        const sq = values.squad_number === '' || values.squad_number === null
+            ? null
+            : Number(values.squad_number);
+        fields.push(`squad_number = $${idx++}`);
+        params.push(Number.isInteger(sq) ? sq : null);
+    }
+
     for (const [col, metric] of METRICS) {
         if (values[col] === undefined) continue;
         const v = values[col] === '' || values[col] === null ? null : Number(values[col]);
@@ -366,7 +375,7 @@ const getAvailableCalls = async (userId, canViewAll) => {
     }
 
     const res = await pool.query(
-        `SELECT c.id, c.number, c.call_code, c.color, c.type, c.incident_at, c.address,
+        `SELECT c.id, c.number, c.call_code, c.color, c.type, c.address,
                 d.name AS department_name, m.name AS municipality_name
          FROM calls c
          LEFT JOIN departments d ON c.department_id = d.id
@@ -600,7 +609,7 @@ const getGridData = async (userId, canViewAll, departmentIds = [], sort = 'defau
     }
 
     // 5. Считаем "активные выезды" для каждого подразделения
-    const ACTIVE_STATUSES = ['в дороге к м/в', 'на месте вызова', 'Возвращается'];
+    const ACTIVE_STATUSES = ['в дороге к м/в', 'на месте вызова', 'Возвращается', 'Отбой'];
     const hasActiveCall = {};
     for (const [deptId, units] of Object.entries(unitsByDept)) {
         hasActiveCall[deptId] = units.some((u) =>

@@ -15,8 +15,7 @@
   - строки 8..13 — подвал с должностями (Дежурство по гарнизону сдал/принял, Проверил).
 
 Особенности форматирования ячейки D (адрес/описание/ход событий):
-  - адрес — жирным;
-  - датавремя каждого события — жирным, текст события — обычным;
+  - адрес — жирным (rich text), остальной текст (описание, ход событий) — обычным;
   - между адресом и описанием, а также между описанием и началом хода событий —
     пустая строка;
   - высота блока вызова подстраивается под содержимое D (по числу строк).
@@ -43,7 +42,7 @@ data.json:
           "description": "",
           "events": [ {"at": "ДД.ММ.ГГГГ чч:мм", "text": ""}, ... ],
           "type": "Пожар Ранг №1",
-          "means": "...",
+          "means": "Вода - 2;\nГДЗС:18 ПСЧ 5/40",
           "ops": {"barrel": "", "localization": "", "open_fire": "", "fire_elim": ""},
           "units": [ {"name": "", "dispatch": "", "arrival": "", "return": ""}, ... ]
         }
@@ -59,6 +58,8 @@ import re
 from copy import copy
 
 from openpyxl import load_workbook
+from openpyxl.cell.rich_text import CellRichText, TextBlock
+from openpyxl.cell.text import InlineFont
 
 # Символы, недопустимые в XML/Excel. openpyxl при их записи бросает
 # IllegalCharacterError и ломает выгрузку — вычищаем заранее.
@@ -179,15 +180,82 @@ def estimate_d_pt(call, d_width, font_sz):
     return n * float(font_sz) * 1.32
 
 
-def build_d_cell(call):
-    """D (адрес/описание/ход событий) — обычная многострочная строка.
+def _inline_font(base_font, bold):
+    """InlineFont для фрагмента rich-text ячейки D.
 
-    Между адресом, описанием и ходом событий — пустая строка; записи хода — с
-    новой строки. У колонки D в шаблоне включён перенос (wrap), поэтому `\\n`
-    отображаются переносами. Обычная строка (без rich text) гарантированно
-    открывается в Excel без запроса на «восстановление файла».
+    Шрифт берём такой же, как у ячейки D в шаблоне (имя, размер, семейство),
+    меняем только начертание (жирный / обычный).
     """
-    return plain_d(call)
+    family = None
+    try:
+        if base_font is not None and base_font.family is not None:
+            family = int(base_font.family)
+    except (TypeError, ValueError):
+        family = None
+    return InlineFont(
+        rFont=(base_font.name if base_font is not None else 'Times New Roman'),
+        sz=(base_font.sz if base_font is not None and base_font.sz else 10),
+        family=family,
+        b=bool(bold),
+    )
+
+
+
+def build_d_cell(call, base_font=None):
+    """D (адрес/описание/ход событий) — rich text.
+
+    Адрес — жирный.
+    Описание и ход событий — обычные.
+    Между блоками — пустая строка.
+    """
+
+    addr = clean_text(call.get('address') or '')
+    desc = clean_text(call.get('description') or '')
+    events = call.get('events') or []
+
+    if not addr or base_font is None:
+        return plain_d(call)
+
+    bold_font = _inline_font(base_font, True)
+    normal_font = _inline_font(base_font, False)
+
+    parts = []
+
+    # Адрес — жирный
+    parts.append(TextBlock(
+        bold_font,
+        addr + ('\n\n' if desc or events else '')
+    ))
+
+    # Описание — обычный
+    if desc:
+        parts.append(TextBlock(
+            normal_font,
+            desc + ('\n\n' if events else '')
+        ))
+
+    # Ход событий — обычный
+    ev_lines = []
+
+    for ev in events:
+        at = clean_text(ev.get('at') or '')
+        txt = clean_text(ev.get('text') or '')
+
+        if at and txt:
+            ev_lines.append(f'{at} — {txt}')
+        elif at:
+            ev_lines.append(at)
+        elif txt:
+            ev_lines.append(txt)
+
+    if ev_lines:
+        parts.append(TextBlock(
+            normal_font,
+            '\n'.join(ev_lines)
+        ))
+
+    return CellRichText(parts)
+
 
 
 def block_height(call):
@@ -264,7 +332,11 @@ def main():
             ws.cell(start, 1).value = call.get('number')
             ws.cell(start, 2).value = cellval(call.get('call_date'))
             ws.cell(start, 3).value = cellval(call.get('time'))
-            ws.cell(start, 4).value = cellval(build_d_cell(call))
+            # D: адрес — жирным (rich text), описание и ход событий — обычным
+            d_value = build_d_cell(call, st_call['cells'][3]['font'])
+            if isinstance(d_value, str):
+                d_value = cellval(d_value)
+            ws.cell(start, 4).value = d_value
             ws.cell(start, 13).value = cellval(call.get('type'))
 
             # Оперативные времена на первой строке (H, I, J, K)

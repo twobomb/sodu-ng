@@ -60,7 +60,6 @@ const UnitForm = ({
         type_id: '',
         status_id: '',
         department_id: '',
-        squad_number: '',
         show_in_grid: true,
         fuel_gasoline: '',
         fuel_diesel: '',
@@ -72,13 +71,13 @@ const UnitForm = ({
 
     useEffect(() => {
         if (initialData) {
+            // eslint-disable-next-line react-hooks/set-state-in-effect
             setFormData({
                 name: initialData.name || '',
                 plate_number: initialData.plate_number || '',
                 type_id: initialData.type_id || '',
                 status_id: initialData.status_id || '',
                 department_id: initialData.department_id || '',
-                squad_number: initialData.squad_number ?? '',
                 show_in_grid: initialData.show_in_grid !== false,
             });
         } else {
@@ -89,7 +88,6 @@ const UnitForm = ({
                 type_id: '',
                 status_id: defaultStatus?.id || '',
                 department_id: '',
-                squad_number: '',
                 show_in_grid: true,
             });
         }
@@ -150,10 +148,6 @@ const UnitForm = ({
             plate_number: formData.plate_number.trim() || null,
             type_id: formData.type_id || null,
             department_id: formData.department_id,
-            squad_number:
-                formData.squad_number === '' || formData.squad_number === null
-                    ? null
-                    : Number(formData.squad_number),
             show_in_grid: formData.show_in_grid,
         };
 
@@ -290,30 +284,8 @@ const UnitForm = ({
                             )}
                         </div>
 
-                        {/* Отделение и показ в сетке */}
+                        {/* Показ в сетке */}
                         <div className="grid grid-cols-2 gap-4">
-                            <div className="space-y-2">
-                                <Label>Отделение</Label>
-                                <Select
-                                    value={String(formData.squad_number)}
-                                    onValueChange={(v) =>
-                                        handleSelectChange('squad_number', v === 'none' ? '' : v)
-                                    }
-                                >
-                                    <SelectTrigger className="rounded-lg">
-                                        <SelectValue placeholder="Не задано" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="none">Не задано</SelectItem>
-                                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                                            <SelectItem key={n} value={String(n)}>
-                                                {n}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-
                             <div className="space-y-2">
                                 <Label>Показывать в сетке</Label>
                                 <label className="flex items-center gap-2 h-10 cursor-pointer rounded-lg border border-slate-200 px-3">

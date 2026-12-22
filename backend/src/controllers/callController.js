@@ -40,7 +40,6 @@ const fireLeader = Joi.object({
 const updateCallSchema = Joi.object({
     type: Joi.string().valid(...CALL_TYPES).allow('', null),
     rank: Joi.string().valid(...CALL_RANKS).allow('', null),
-    incident_at: datetimeField,
     message_received_at: datetimeField,
     municipality_id: Joi.string().uuid().allow('', null),
     address: Joi.string().max(500).allow('', null),
@@ -52,7 +51,6 @@ const updateCallSchema = Joi.object({
     fire_eliminated_at: datetimeField,
     first_barrel_at: datetimeField,
     description: Joi.string().max(10000).allow('', null),
-    fire_area: Joi.alternatives().try(Joi.number().min(0), Joi.string().allow('', null)).allow(null).empty(''),
     area_type: Joi.string().valid('urban', 'rural').allow('', null),
     fire_category_id: Joi.string().uuid().allow('', null),
     fire_cause_id: Joi.string().uuid().allow('', null),
@@ -75,14 +73,6 @@ const updateCallSchema = Joi.object({
         .items(Joi.object({ mark: Joi.string().allow('', null) }))
         .default([]),
     dtp_work_description: Joi.string().allow('', null),
-    involved_staff: Joi.array()
-        .items(Joi.object({
-            department_id: Joi.string().uuid().allow('', null),
-            uid: Joi.string().max(64).allow('', null),
-            name: Joi.string().max(500).allow('', null),
-            count: intField.default(0),
-        }))
-        .default([]),
     involved_other_means: Joi.array()
         .items(Joi.object({
             uid: Joi.string().max(64).allow('', null),
@@ -104,6 +94,8 @@ const updateCallSchema = Joi.object({
     gdzs_used: Joi.boolean().allow('', null),
     gdzs_units: Joi.array()
         .items(Joi.object({
+            // Подразделение (текстом, свободная форма), в котором состоит звено
+            subdivision: Joi.string().max(300).allow('', null),
             people: intField.default(0),
             minutes: intField.default(0),
         }))
@@ -128,6 +120,11 @@ const setStatusSchema = Joi.object({
 const identitySchema = Joi.object({
     call_code: Joi.string().trim().min(1).max(100).required(),
     color: Joi.string().pattern(/^#[0-9a-fA-F]{6}$/).allow('', null),
+});
+
+// Дата закрытия вызова — ручное редактирование установленной даты
+const closeDateSchema = Joi.object({
+    closed_at: Joi.string().allow('', null).required(),
 });
 
 const setUnitsSchema = Joi.object({
@@ -157,6 +154,7 @@ const callExistsPermission = (req, permission) => {
 //  - открыт / подготовка отчёта → нужно calls.update
 //  - закрыт → нужно calls.update_closed
 const canEditCall = (req, call) => {
+    if (call.status === 'deleted') return false;
     if (call.status === 'closed') {
         return callExistsPermission(req, 'calls.update_closed');
     }
@@ -201,12 +199,12 @@ const getCalls = asyncHandler(async (req, res) => {
             type: req.query.type || 'all',
             municipality: req.query.municipality || 'all',
             search: req.query.search || '',
-            date_from: req.query.date_from || null,
-            date_to: req.query.date_to || null,
             created_from: req.query.created_from || null,
             created_to: req.query.created_to || null,
             received_from: req.query.received_from || null,
             received_to: req.query.received_to || null,
+            closed_from: req.query.closed_from || null,
+            closed_to: req.query.closed_to || null,
             page: req.query.page,
             pageSize: req.query.pageSize,
         };
@@ -222,6 +220,8 @@ const getCalls = asyncHandler(async (req, res) => {
         const result = await callService.getCalls(filters, {
             canViewAll: req.user.can_view_all,
             departmentIds: await callService.getUserDepartmentIds(req.user.id),
+            // Право видеть/восстанавливать удалённые вызовы
+            canRestore: callExistsPermission(req, 'calls.restore'),
         });
         res.json(result);
     } catch (err) {
@@ -282,8 +282,10 @@ const getCallById = asyncHandler(async (req, res) => {
         const call = await callService.getCallById(id);
         if (!call) return res.status(404).json({ error: 'Вызов не найден' });
 
-        // Доступ к карточке: can_view_all видит всё, остальные — по привязанным подразделениям
-        if (!req.user.can_view_all) {
+        // Доступ к карточке: can_view_all видит всё, остальные — по привязанным подразделениям.
+        // Удалённый вызов доступен пользователям с правом восстановления — независимо от привязки.
+        const canSeeDeleted = call.status === 'deleted' && callExistsPermission(req, 'calls.restore');
+        if (!req.user.can_view_all && !canSeeDeleted) {
             const depts = await callService.getUserDepartmentIds(req.user.id);
             const vis = await pool.query(
                 `SELECT 1 FROM call_departments
@@ -398,6 +400,10 @@ const setCallStatus = asyncHandler(async (req, res) => {
 
         if (!callExistsPermission(req, 'calls.update_status')) {
             return res.status(403).json({ error: 'Недостаточно прав для смены статуса' });
+        }
+
+        if (call.status === 'deleted') {
+            return res.status(400).json({ error: 'Вызов удалён. Сначала восстановите его.' });
         }
 
         // С закрытого вызова статус может менять только тот, кто может
@@ -696,7 +702,9 @@ const getCallHistory = asyncHandler(async (req, res) => {
         if (!call) return res.status(404).json({ error: 'Вызов не найден' });
 
         // Доступ к карточке проверяем так же, как в getCallById
-        if (!req.user.can_view_all) {
+        // (удалённый вызов доступен пользователям с правом восстановления)
+        const canSeeDeletedHistory = call.status === 'deleted' && callExistsPermission(req, 'calls.restore');
+        if (!req.user.can_view_all && !canSeeDeletedHistory) {
             const depts = await callService.getUserDepartmentIds(req.user.id);
             const vis = await pool.query(
                 `SELECT 1 FROM call_departments
@@ -736,6 +744,9 @@ const deleteCall = asyncHandler(async (req, res) => {
     try {
         const call = await callService.getCallById(id);
         if (!call) return res.status(404).json({ error: 'Вызов не найден' });
+        if (call.status === 'deleted') {
+            return res.status(400).json({ error: 'Вызов уже удалён' });
+        }
 
         // Доступ к карточке — как в getCallById
         if (!req.user.can_view_all) {
@@ -751,6 +762,15 @@ const deleteCall = asyncHandler(async (req, res) => {
         }
 
         await callService.deleteCall(id);
+
+        // История: вызов перемещён в удалённые (доступно восстановление)
+        await callHistoryService.addEntry({
+            callId: id,
+            userId: req.user.id,
+            username: req.user.username,
+            action: callHistoryService.ACTIONS.DELETED,
+            note: 'Вызов удалён (перемещён в «Удалённые»)',
+        });
 
         const io = req.app.get('io');
 
@@ -797,6 +817,42 @@ const deleteCall = asyncHandler(async (req, res) => {
             user: req.user?.id,
         });
         res.status(500).json({ error: err.message || 'Ошибка удаления вызова' });
+    }
+});
+
+// ============================================================
+// POST /api/calls/:id/restore — восстановление удалённого вызова
+// (право calls.restore; доступ к самому вызову не требуется)
+// ============================================================
+const restoreCall = asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    try {
+        const call = await callService.getCallById(id);
+        if (!call) return res.status(404).json({ error: 'Вызов не найден' });
+        if (call.status !== 'deleted') {
+            return res.status(400).json({ error: 'Вызов не удалён' });
+        }
+
+        const restored = await callService.restoreCall(id);
+        if (!restored) return res.status(404).json({ error: 'Вызов не найден' });
+
+        await callHistoryService.addEntry({
+            callId: id,
+            userId: req.user.id,
+            username: req.user.username,
+            action: callHistoryService.ACTIONS.RESTORED,
+            note: `Вызов восстановлен из удалённых (статус «${callHistoryService.STATUS_LABELS[restored.status] || restored.status}»)`,
+        });
+
+        const io = req.app.get('io');
+        emitForceRefresh(io, 'calls');
+        res.json(restored);
+    } catch (err) {
+        logger.error(`Ошибка восстановления вызова ${id}: ` + err.message, {
+            stack: err.stack,
+            user: req.user?.id,
+        });
+        res.status(500).json({ error: err.message || 'Ошибка восстановления вызова' });
     }
 });
 
@@ -859,6 +915,80 @@ const updateCallIdentity = asyncHandler(async (req, res) => {
     }
 });
 
+// ============================================================
+// PUT /api/calls/:id/close-date — дата закрытия вызова
+// (право calls.edit_close_date; менять можно только уже установленную дату,
+// она проставляется автоматически при первом закрытии вызова)
+// ============================================================
+const updateCallCloseDate = asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const { error, value } = closeDateSchema.validate(req.body);
+    if (error) return res.status(400).json({ error: error.details[0].message });
+
+    try {
+        const call = await callService.getCallById(id);
+        if (!call) return res.status(404).json({ error: 'Вызов не найден' });
+
+        if (call.status === 'deleted') {
+            return res.status(400).json({ error: 'Вызов удалён. Сначала восстановите его.' });
+        }
+
+        // Доступ к карточке
+        if (!req.user.can_view_all) {
+            const depts = await callService.getUserDepartmentIds(req.user.id);
+            const vis = await pool.query(
+                `SELECT 1 FROM call_departments
+                 WHERE call_id = $1 AND department_id = ANY($2) LIMIT 1`,
+                [id, depts]
+            );
+            if (!vis.rows.length) {
+                return res.status(403).json({ error: 'Нет доступа к этому вызову' });
+            }
+        }
+
+        // Дата закрытия пустая → вызов ещё ни разу не закрывался, менять нельзя
+        if (!call.closed_at) {
+            return res.status(400).json({
+                error: 'Дата закрытия вызова ещё не установлена — она проставляется автоматически при первом закрытии вызова',
+            });
+        }
+
+        const raw = value.closed_at;
+        if (raw === '' || raw === null) {
+            return res.status(400).json({ error: 'Дату закрытия вызова нельзя очистить' });
+        }
+        const date = new Date(raw);
+        if (Number.isNaN(date.getTime())) {
+            return res.status(400).json({ error: 'Некорректная дата закрытия вызова' });
+        }
+
+        const prevClosedAt = call.closed_at;
+        const updated = await callService.updateCallCloseDate(id, date.toISOString());
+        if (!updated) {
+            return res.status(400).json({ error: 'Не удалось изменить дату закрытия вызова' });
+        }
+
+        await callHistoryService.addEntry({
+            callId: id,
+            userId: req.user.id,
+            username: req.user.username,
+            action: callHistoryService.ACTIONS.UPDATED,
+            note: `Изменена дата закрытия вызова: ${fmtCallCreatedAt(prevClosedAt) || '—'} → ${fmtCallCreatedAt(date) || '—'}`,
+        });
+
+        const io = req.app.get('io');
+        emitForceRefresh(io, 'calls');
+        res.json(updated);
+    } catch (err) {
+        logger.error(`Ошибка изменения даты закрытия вызова ${id}: ` + err.message, {
+            stack: err.stack,
+            body: req.body,
+            user: req.user?.id,
+        });
+        res.status(500).json({ error: err.message || 'Ошибка изменения даты закрытия' });
+    }
+});
+
 module.exports = {
     getCalls,
     getMonitorCalls,
@@ -868,7 +998,9 @@ module.exports = {
     createCall,
     updateCall,
     deleteCall,
+    restoreCall,
     updateCallIdentity,
+    updateCallCloseDate,
     setCallStatus,
     setCallUnits,
     addCallEvent,

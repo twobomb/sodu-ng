@@ -55,6 +55,8 @@ export const CALL_STATUS_META = {
     processing: { label: 'Открытый', badge: 'bg-red-600 dark:bg-red-600/40' },
     report_preparation: { label: 'Подготовка отчёта', badge: 'bg-blue-600 dark:bg-blue-600/40' },
     closed: { label: 'Закрыт', badge: 'bg-slate-500 dark:bg-slate-500/40' },
+    // «Удалён» — мягкое удаление (восстанавливается при наличии права calls.restore)
+    deleted: { label: 'Удалён', badge: 'bg-amber-600 dark:bg-amber-600/40' },
 };
 
 // Возможные переходы статуса (для кнопок смены с подтверждением)

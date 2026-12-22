@@ -30,11 +30,11 @@ import {
 } from '../../lib/callNotificationSound';
 
 const MONITOR_FIELDS = [
-    'address', 'incident_at', 'message_received_at', 'dispatch_at', 'arrival_at',
-    'description', 'fire_area', 'localization_at', 'open_fire_eliminated_at',
+    'address', 'message_received_at', 'dispatch_at', 'arrival_at',
+    'description', 'localization_at', 'open_fire_eliminated_at',
     'fire_eliminated_at', 'first_barrel_at', 'fire_category_name', 'fire_cause_name',
     'fire_cause_other', 'not_accounted_reason_name', 'type', 'rank',
-    'municipality_name', 'area_type', 'involved_staff', 'fire_leaders',
+    'municipality_name', 'area_type', 'fire_leaders',
     'object_name', 'gdzs_used', 'gdzs_units',
 ];
 
@@ -123,7 +123,6 @@ const CallPanelHeader = ({ call }) => {
 // Информационная секция вызова
 const CallInfo = ({ call, f = () => false }) => (
     <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-1 text-xs border-b border-slate-100 pb-2">
-        <Info label="Возникновение" value={fmt(call.incident_at)} highlight={f('incident_at')} />
         <Info label="Получено" value={fmt(call.message_received_at)} highlight={f('message_received_at')} />
         <Info label="Высылка" value={fmt(call.dispatch_at)} highlight={f('dispatch_at')} />
         <Info label="Прибытие" value={fmt(call.arrival_at)} highlight={f('arrival_at')} />
@@ -136,7 +135,6 @@ const CallInfo = ({ call, f = () => false }) => (
 // Оперативно-тактическая обстановка и объекты пожара (компактно, без заголовка)
 const CallOperational = ({ call, f = () => false }) => (
     <div className="rounded-lg border border-slate-200 bg-white/60 p-2 grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-1 text-xs">
-        <Info label="Площадь пожара" value={call.fire_area == null ? '—' : `${call.fire_area} м²`} highlight={f('fire_area')} />
         <Info label="Локализация" value={fmt(call.localization_at)} highlight={f('localization_at')} />
         <Info label="Локал. откр. горения" value={fmt(call.open_fire_eliminated_at)} highlight={f('open_fire_eliminated_at')} />
         <Info label="Ликвидация пожара" value={fmt(call.fire_eliminated_at)} highlight={f('fire_eliminated_at')} />
@@ -144,48 +142,6 @@ const CallOperational = ({ call, f = () => false }) => (
         <Info label="Местность" value={call.area_type === 'rural' ? 'Сельская' : call.area_type === 'urban' ? 'Городская' : '—'} highlight={f('area_type')} />
     </div>
 );
-// Привлекаемый личный состав (подразделения + произвольные наименования)
-const CallStaff = ({ call, f = () => false }) => {
-    const rows = Array.isArray(call.involved_staff) ? call.involved_staff : [];
-    const total = rows.reduce((sum, r) => sum + (Number(r?.count) || 0), 0);
-    const nameOf = (row) => (
-        row?.department_id
-            ? (row.department_name || 'Без наименования')
-            : (row?.name || 'Без наименования')
-    );
-    return (
-        <div className={`rounded-lg border border-slate-200 bg-white/60 p-2 ${
-            f('involved_staff') ? 'ring-2 ring-amber-400 animate-pulse' : ''
-        }`}>
-            <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                    Привлекаемый личный состав
-                </span>
-                <span className="text-[10px] text-slate-500 whitespace-nowrap">
-                    Всего: <span className="font-bold text-orange-700">{total} чел.</span>
-                </span>
-            </div>
-            {rows.length === 0 ? (
-                <div className="text-xs text-slate-400 italic mt-1">Личный состав не привлекался</div>
-            ) : (
-                <div className="mt-1 space-y-0.5">
-                    {rows.map((row, idx) => (
-                        <div
-                            key={row?.uid || row?.department_id || idx}
-                            className="flex items-center justify-between gap-2 text-xs"
-                        >
-                            <span className="text-slate-700 truncate">{nameOf(row)}</span>
-                            <span className="text-slate-600 font-medium whitespace-nowrap">
-                                {Number(row?.count) || 0} чел.
-                            </span>
-                        </div>
-                    ))}
-                </div>
-            )}
-        </div>
-    );
-};
-
 // Руководители тушения пожара (РТП) — только для «пожарных» типов вызова
 const CallFireLeaders = ({ call, f = () => false }) => {
     const rows = Array.isArray(call.fire_leaders) ? call.fire_leaders : [];
@@ -246,6 +202,9 @@ const CallGdzs = ({ call, f = () => false }) => {
                             <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                                 Звено {idx + 1}
                             </span>
+                            {row?.subdivision && (
+                                <span className="text-slate-600 truncate" title={row.subdivision}>{row.subdivision}</span>
+                            )}
                             <span className="text-slate-700 font-medium">{Number(row?.people) || 0} чел.</span>
                             <span className="text-slate-500">{Number(row?.minutes) || 0} мин.</span>
                         </div>
@@ -502,7 +461,6 @@ const CallMonitor = () => {
                                                 ))}
                                             </div>
                                         )}
-                                        <CallStaff call={call} f={f} />
                                         {FIRE_TYPES.includes(call.type) && (
                                             <CallFireLeaders call={call} f={f} />
                                         )}

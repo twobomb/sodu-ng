@@ -81,7 +81,7 @@ const remove = async (id) => {
         return { ok: false, reason: 'has_children', count: children };
     }
     const used = await pool.query(
-        `SELECT COUNT(*)::int AS n FROM calls WHERE fire_category_id = $1`,
+        `SELECT COUNT(*)::int AS n FROM calls WHERE fire_category_id = $1 AND status <> 'deleted'`,
         [id]
     );
     if (used.rows[0].n > 0) {

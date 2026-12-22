@@ -80,7 +80,6 @@ const FIRE_MEANS_NAMES = [
 // ============================================================
 const GROUP_GENERAL = 'Общая информация';
 const GROUP_UNITS = 'Привлекаемая техника';
-const GROUP_STAFF = 'Привлекаемый личный состав';
 const GROUP_RTP = 'Руководители тушения пожара';
 const GROUP_GDZS = 'ГДЗС';
 const GROUP_TACTICS = 'Оперативно-тактическая обстановка и объекты пожара';
@@ -116,7 +115,6 @@ const existsField = (key, label, group, ref, from, where, value) => ({
 const FIELD_LIST = [
     // ---- Общая информация ----
     { key: 'type', label: 'Тип вызова', group: GROUP_GENERAL, type: 'enum', options: CALL_TYPES.map((t) => ({ value: t, label: t })), sql: 'c.type' },
-    col('incident_at', 'Дата и время возникновения события', GROUP_GENERAL, 'date', 'c.incident_at'),
     col('message_received_at', 'Время получения сообщения', GROUP_GENERAL, 'date', 'c.message_received_at'),
     refField('municipality_id', 'Муниципальный / городской округ', GROUP_GENERAL, 'municipalities', 'c.municipality_id'),
     col('address', 'Адрес места происшествия', GROUP_GENERAL, 'text', 'c.address'),
@@ -141,14 +139,6 @@ const FIELD_LIST = [
     existsField('unit_type_id', 'Тип привлекаемой техники', GROUP_UNITS, 'unit_types',
         'call_units cu JOIN units u ON u.id = cu.unit_id', 'cu.call_id = c.id', 'u.type_id'),
 
-    // ---- Привлекаемый личный состав ----
-    jsonbField('staff_department_id', 'Подразделение привлекаемого л/с', GROUP_STAFF,
-        'c.involved_staff', "el->>'department_id'", 'ref', 'departments'),
-    jsonbField('staff_name', 'Наименование л/с (произвольное)', GROUP_STAFF,
-        'c.involved_staff', "el->>'name'", 'text'),
-    col('staff_total', 'Общее количество привлечённого л/с, чел.', GROUP_STAFF, 'number',
-        "COALESCE((SELECT SUM(NULLIF(el->>'count', '')::numeric) FROM jsonb_array_elements(COALESCE(c.involved_staff, '[]'::jsonb)) el), 0)"),
-
     // ---- Руководители тушения пожара ----
     jsonbField('rtp_fio', 'ФИО руководителя тушения пожара (РТП)', GROUP_RTP,
         'c.fire_leaders', "el->>'fio'", 'text'),
@@ -164,7 +154,6 @@ const FIELD_LIST = [
 
     // ---- Оперативно-тактическая обстановка и объекты пожара ----
     { key: 'rank', label: 'Ранг вызова', group: GROUP_TACTICS, type: 'enum', options: CALL_RANKS.map((r) => ({ value: r, label: r })), sql: 'c.rank' },
-    col('fire_area', 'Площадь пожара, м²', GROUP_TACTICS, 'number', 'c.fire_area'),
     col('first_barrel_at', 'Подача 1-го ствола', GROUP_TACTICS, 'date', 'c.first_barrel_at'),
     col('localization_at', 'Локализация пожара', GROUP_TACTICS, 'date', 'c.localization_at'),
     col('open_fire_eliminated_at', 'Ликвидация открытого горения', GROUP_TACTICS, 'date', 'c.open_fire_eliminated_at'),
@@ -228,7 +217,7 @@ const FIELD_MAP = FIELD_LIST.reduce((acc, f) => {
 
 // Каталог полей для фронтенда (сгруппированный по блокам карточки вызова)
 const FIELD_GROUPS_ORDER = [
-    GROUP_GENERAL, GROUP_UNITS, GROUP_STAFF, GROUP_RTP, GROUP_GDZS, GROUP_TACTICS,
+    GROUP_GENERAL, GROUP_UNITS, GROUP_RTP, GROUP_GDZS, GROUP_TACTICS,
     GROUP_MEANS, GROUP_CATEGORY, GROUP_CAUSE, GROUP_NONACCOUNT, GROUP_VICTIMS, GROUP_OBJECTS,
 ];
 
@@ -382,10 +371,20 @@ const buildObjParamValue = (cond, ctx) => {
         `WHERE ${parts.join(' AND ')})`;
 };
 
+// Поля, удалённые из системы (личный состав, площадь пожара, дата возникновения).
+// Сохранённые выборки могли ссылаться на них — такие условия молча пропускаем,
+// чтобы старая выборка не ломалась.
+const LEGACY_FIELD_KEYS = new Set([
+    'incident_at', 'fire_area', 'staff_department_id', 'staff_name', 'staff_total',
+]);
+
 // Одно условие
 const buildCond = (cond, ctx) => {
     const def = FIELD_MAP[cond.field];
-    if (!def) throw new QueryBuildError(`Неизвестное поле: ${cond.field}`);
+    if (!def) {
+        if (LEGACY_FIELD_KEYS.has(cond.field)) return null;
+        throw new QueryBuildError(`Неизвестное поле: ${cond.field}`);
+    }
 
     const meta = OP_KINDS[cond.op];
     if (!meta) throw new QueryBuildError(`Неизвестный оператор: ${cond.op}`);
@@ -492,7 +491,7 @@ const validateDefinition = (definition) => {
                 walk(item.items || [], depth + 1);
             } else if (!item.field) {
                 throw new QueryBuildError('У условия не указано поле');
-            } else if (!FIELD_MAP[item.field]) {
+            } else if (!FIELD_MAP[item.field] && !LEGACY_FIELD_KEYS.has(item.field)) {
                 throw new QueryBuildError(`Неизвестное поле: ${item.field}`);
             }
         }

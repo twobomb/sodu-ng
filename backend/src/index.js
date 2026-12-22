@@ -35,6 +35,7 @@ const loginHistoryRoutes = require('./routes/loginHistoryRoutes');
 const callJournalRoutes = require('./routes/callJournalRoutes');
 const dailyStatementRoutes = require('./routes/dailyStatementRoutes');
 const callSampleRoutes = require('./routes/callSampleRoutes');
+const callColorRoutes = require('./routes/callColorRoutes');
 
 const { verifyToken } = require('./utils/jwt');
 const { touchSession } = require('./services/authService');
@@ -43,6 +44,19 @@ const chatService = require('./services/chatService');
 dotenv.config();
 
 const app = express();
+
+// Приложение работает за обратным прокси (nginx): доверяем первому прокси,
+// чтобы req.ip был реальным IP клиента из X-Forwarded-For, а не 127.0.0.1.
+// При необходимости число прокси можно задать переменной окружения TRUST_PROXY
+// (например, TRUST_PROXY=2 для двух последовательных прокси).
+const trustProxyEnv = process.env.TRUST_PROXY;
+app.set(
+    'trust proxy',
+    trustProxyEnv === undefined
+        ? 1
+        : (/^\d+$/.test(trustProxyEnv) ? Number(trustProxyEnv) : trustProxyEnv)
+);
+
 const server = http.createServer(app);
 const io = new Server(server, {
     cors: { origin: '*', methods: ['GET', 'POST'] },
@@ -81,6 +95,7 @@ app.use('/api/login-history', loginHistoryRoutes);
 app.use('/api/call-journal', callJournalRoutes);
 app.use('/api/daily-statement', dailyStatementRoutes);
 app.use('/api/call-samples', callSampleRoutes);
+app.use('/api/call-colors', callColorRoutes);
 
 // Кэшированная проверка БД — реальный запрос уходит в Postgres не чаще, чем раз в 10 сек,
 // независимо от числа клиентов.

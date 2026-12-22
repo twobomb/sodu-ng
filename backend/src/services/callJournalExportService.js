@@ -50,15 +50,17 @@ const dayKey = (d) =>
 // ============================================================
 // ЗАГРУЗКА ДАННЫХ
 // ============================================================
+// Вызовы за период определяются по дате закрытия вызова (calls.closed_at)
 const loadCalls = async (startUtc, endUtc) => {
     const res = await pool.query(
-        `SELECT c.id, c.message_received_at, c.address, c.description,
+        `SELECT c.id, c.message_received_at, c.closed_at, c.address, c.description,
                 c.type, c.rank,
                 c.localization_at, c.open_fire_eliminated_at, c.fire_eliminated_at, c.first_barrel_at,
-                c.fire_extinguishing_means
+                c.fire_extinguishing_means, c.gdzs_used, c.gdzs_units
          FROM calls c
-         WHERE c.message_received_at >= $1 AND c.message_received_at < $2
-         ORDER BY c.message_received_at ASC`,
+         WHERE c.closed_at >= $1 AND c.closed_at < $2
+           AND c.status <> 'deleted'
+         ORDER BY c.closed_at ASC`,
         [startUtc, endUtc]
     );
     return res.rows;
@@ -102,10 +104,26 @@ const loadEvents = async (callIds) => {
     return byCall;
 };
 
+// Звенья ГДЗС в графу средств: каждое звено — «ГДЗС:<подразделение> <чел>/<мин>»
+// (например «ГДЗС:18 ПСЧ 5/40»). Подразделение — свободный текст, может быть пустым.
+const formatGdzsParts = (gdzsUsed, gdzsUnits) => {
+    if (!gdzsUsed) return [];
+    const rows = Array.isArray(gdzsUnits) ? gdzsUnits : [];
+    const parts = [];
+    for (const r of rows) {
+        const subdivision = String(r?.subdivision || '').trim();
+        const people = Number(r?.people) || 0;
+        const minutes = Number(r?.minutes) || 0;
+        parts.push(`ГДЗС:${subdivision ? subdivision + ' ' : ''}${people}/${minutes}`);
+    }
+    return parts;
+};
+
 // Средства пожаротушения: [{name, qty, text}]
 //  - тип «Иные» → выводим только text (слово «Иные» не печатаем);
 //  - остальные → «название - количество» (если количество есть).
-const formatMeans = (means) => {
+// В конец добавляются звенья ГДЗС (extraParts), каждое — отдельным пунктом.
+const formatMeans = (means, extraParts = []) => {
     const rows = Array.isArray(means) ? means : [];
     const parts = [];
     for (const m of rows) {
@@ -118,7 +136,26 @@ const formatMeans = (means) => {
             parts.push(qty == null || qty === '' ? name : `${name} - ${qty}`);
         }
     }
+    parts.push(...extraParts);
     return parts.join(';\n');
+};
+
+// ============================================================
+// Предобработка сокращённого названия подразделения для графы E журнала.
+// Если в названии есть «ПСЧ», убираем «<номер> ПСО»:
+//   «2 ПСЧ 1 ПСО»                          → «2 ПСЧ»
+//   «ОП 3 ПСЧ 1 ПСО (по охране пос. X)»    → «ОП 3 ПСЧ (по охране пос. X)»
+//   «55 ПСЧ 18 ПСО»                        → «55 ПСЧ»
+//   «1 ПСО ФПС ГПС» (нет ПСЧ)              → без изменений
+//   «ОП 10 ПСЧ» (нет ПСО)                  → без изменений
+// ============================================================
+const preprocessDepartmentName = (name) => {
+    const src = String(name || '');
+    if (!/ПСЧ/i.test(src)) return src;
+    return src
+        .replace(/(?:^|\s)\d+\s*ПСО(?![\p{L}\d])/giu, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
 };
 
 // ============================================================
@@ -133,7 +170,9 @@ const exportJournal = async ({
     prinyal_fio = '',
     proveril_zvanie = '',
     proveril_fio = '',
+    preprocess_names = true,
 }) => {
+    const doPreprocess = preprocess_names !== false;
     const startUtc = isoBoundary(date_from);
     const endUtc = isoBoundary(date_to, true);
 
@@ -148,10 +187,10 @@ const exportJournal = async ({
     const unitsByCall = await loadUnits(callIds);
     const eventsByCall = await loadEvents(callIds);
 
-    // Группировка по локальной дате вызова (как в карточке)
+    // Группировка по локальной дате ЗАКРЫТИЯ вызова (выгрузка идёт по дате закрытия)
     const dayById = new Map();
     for (const call of calls) {
-        const local = toLocal(call.message_received_at);
+        const local = toLocal(call.closed_at);
         const key = dayKey(local);
         if (!dayById.has(key)) {
             dayById.set(key, { key, date: fmtDate(local), calls: [] });
@@ -178,12 +217,17 @@ const exportJournal = async ({
             calls: day.calls.map((c) => {
                 const local = toLocal(c.message_received_at);
                 const callDate = fmtDate(local);
-                const units = (unitsByCall[c.id] || []).map((u) => ({
-                    name: [u.department_name, u.type_short_name].filter(Boolean).join(' '),
-                    dispatch: smart(u.dispatch_at, callDate),
-                    arrival: smart(u.arrival_at, callDate),
-                    return: smart(u.return_at, callDate),
-                }));
+                const units = (unitsByCall[c.id] || []).map((u) => {
+                    const deptName = doPreprocess
+                        ? preprocessDepartmentName(u.department_name)
+                        : u.department_name;
+                    return {
+                        name: [deptName, u.type_short_name].filter(Boolean).join(' '),
+                        dispatch: smart(u.dispatch_at, callDate),
+                        arrival: smart(u.arrival_at, callDate),
+                        return: smart(u.return_at, callDate),
+                    };
+                });
                 const events = (eventsByCall[c.id] || []).map((e) => ({
                     at: smart(e.event_at, callDate),
                     text: e.text || '',
@@ -198,7 +242,10 @@ const exportJournal = async ({
                     description: c.description || '',
                     events,
                     type,
-                    means: formatMeans(c.fire_extinguishing_means),
+                    means: formatMeans(
+                        c.fire_extinguishing_means,
+                        formatGdzsParts(c.gdzs_used, c.gdzs_units)
+                    ),
                     ops: {
                         barrel: smart(c.first_barrel_at, callDate),
                         localization: smart(c.localization_at, callDate),
@@ -263,4 +310,4 @@ const exportJournal = async ({
     }
 };
 
-module.exports = { exportJournal };
+module.exports = { exportJournal, preprocessDepartmentName };

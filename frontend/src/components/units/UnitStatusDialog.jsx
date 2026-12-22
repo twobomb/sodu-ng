@@ -1,6 +1,4 @@
 import { useState, useMemo, useEffect } from 'react';
-import { format } from 'date-fns';
-import { ru } from 'date-fns/locale';
 import { Loader2, ChevronDown, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -15,9 +13,6 @@ import {
 
 const callLabel = (c) => {
     const parts = [];
-    if (c.incident_at) {
-        parts.push(format(new Date(c.incident_at), 'dd.MM.yyyy HH:mm', { locale: ru }));
-    }
     if (c.type) parts.push(c.type);
     if (c.address) parts.push(c.address);
     if (c.municipality_name) parts.push(c.municipality_name);

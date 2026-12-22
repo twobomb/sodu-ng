@@ -46,9 +46,11 @@ const loadCalls = async (startUtc, endUtc) => {
     const res = await pool.query(
         `SELECT c.id, c.message_received_at, c.address, c.object_name, c.description,
                 c.type, c.not_accounted_fire,
-                c.localization_at, c.fire_eliminated_at, c.fire_extinguishing_means
+                c.localization_at, c.fire_eliminated_at, c.fire_extinguishing_means,
+                c.gdzs_used, c.gdzs_units
          FROM calls c
-         WHERE c.message_received_at >= $1 AND c.message_received_at < $2
+         WHERE c.closed_at >= $1 AND c.closed_at < $2
+           AND c.status <> 'deleted'
          ORDER BY c.message_received_at ASC`,
         [startUtc, endUtc]
     );
@@ -93,13 +95,30 @@ const formatMeansLines = (means) => {
     return out;
 };
 
-// Колонка F: средства тушения + задействованные типы техники «АЦ:4» (каждое на строке)
-const formatForces = (means, typeCounts) => {
+// Звенья ГДЗС: каждое звено — отдельная строка «ГДЗС:<подразделение> <чел>/<мин>»
+// (например «ГДЗС:18 ПСЧ 5/40»). Подразделение — свободный текст, может быть пустым.
+const formatGdzsLines = (gdzsUsed, gdzsUnits) => {
+    if (!gdzsUsed) return [];
+    const rows = Array.isArray(gdzsUnits) ? gdzsUnits : [];
+    const out = [];
+    for (const r of rows) {
+        const subdivision = String(r?.subdivision || '').trim();
+        const people = Number(r?.people) || 0;
+        const minutes = Number(r?.minutes) || 0;
+        out.push(`ГДЗС:${subdivision ? subdivision + ' ' : ''}${people}/${minutes}`);
+    }
+    return out;
+};
+
+// Колонка F: средства тушения + задействованные типы техники «АЦ:4»
+// + звенья ГДЗС «ГДЗС:18 ПСЧ 5/40» (каждое на строке)
+const formatForces = (means, typeCounts, gdzsLines = []) => {
     const lines = formatMeansLines(means);
     const counts = typeCounts || {};
     Object.keys(counts)
         .sort((a, b) => counts[b] - counts[a] || a.localeCompare(b))
         .forEach((t) => lines.push(`${t}:${counts[t]}`));
+    lines.push(...gdzsLines);
     return lines.join('\n');
 };
 
@@ -166,7 +185,11 @@ const exportStatement = async ({ date, dolzhnost = '', zvanie = '', fio = '' }) 
                 time: fmtTime(local),
                 addr_ob: obj ? `${addr}\n${obj}` : addr,
                 description: c.description || '',
-                forces: formatForces(c.fire_extinguishing_means, unitsByCall[c.id]),
+                forces: formatForces(
+                    c.fire_extinguishing_means,
+                    unitsByCall[c.id],
+                    formatGdzsLines(c.gdzs_used, c.gdzs_units)
+                ),
                 localization: fmtDateTime(toLocal(c.localization_at)),
                 liquidation: fmtDateTime(toLocal(c.fire_eliminated_at)),
             };

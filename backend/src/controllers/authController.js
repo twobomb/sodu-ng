@@ -10,6 +10,7 @@ const pool = require('../db/pool');
 const settingsService = require('../services/settingsService');
 const securityService = require('../services/securityService');
 const loginHistoryService = require('../services/loginHistoryService');
+const { getClientIp } = require('../utils/clientIp');
 const Joi = require('joi');
 
 /**
@@ -27,7 +28,7 @@ const login = asyncHandler(async (req, res) => {
         const user = await authenticateUser(username, password);
 
         if (!user) {
-            logger.warn(`Неудачная попытка входа: ${username}`, { ip: req.ip });
+            logger.warn(`Неудачная попытка входа: ${username}`, { ip: getClientIp(req) });
             return res.status(401).json({ error: 'Неверные учётные данные' });
         }
 
@@ -37,7 +38,7 @@ const login = asyncHandler(async (req, res) => {
         const passwordInfo = securityService.buildPasswordInfo(user);
         if (passwordInfo.password_expired && !passwordInfo.password_never_expires) {
             logger.warn(`Попытка входа с просроченным паролем: ${username}`, {
-                ip: req.ip,
+                ip: getClientIp(req),
             });
             return res.status(403).json({
                 error: 'Срок действия пароля истёк. Обратитесь к администратору.',
@@ -48,7 +49,7 @@ const login = asyncHandler(async (req, res) => {
         // ---- Проверка режима ТО ----
         const maintenanceMode = await settingsService.get('maintenance_mode');
         if (maintenanceMode && user.role !== 'developer') {
-            logger.warn(`Попытка входа во время ТО: ${username}`, { ip: req.ip });
+            logger.warn(`Попытка входа во время ТО: ${username}`, { ip: getClientIp(req) });
             return res.status(503).json({
                 error: 'Система на техническом обслуживании. Попробуйте позже.',
                 maintenance: true,
@@ -76,7 +77,7 @@ const login = asyncHandler(async (req, res) => {
 
                     logger.info(
                         `Сессия пользователя ${user.username} заменена. Сокетов в комнате: ${socketsCount}, старых сессий в БД: ${existingSessions.rows.length}`,
-                        { userId: user.id, ip: req.ip }
+                        { userId: user.id, ip: getClientIp(req) }
                     );
                 }
 
@@ -89,7 +90,7 @@ const login = asyncHandler(async (req, res) => {
                     await loginHistoryService.recordLogin({
                         userId: user.id,
                         username: user.username,
-                        ip: req.ip,
+                        ip: getClientIp(req),
                     });
                 } catch (e) {
                     logger.error(
@@ -100,7 +101,7 @@ const login = asyncHandler(async (req, res) => {
 
         logger.info(`Успешный вход: ${user.username} (${user.role})`, {
             userId: user.id,
-            ip: req.ip,
+            ip: getClientIp(req),
         });
 
         res.json({
@@ -119,14 +120,14 @@ const login = asyncHandler(async (req, res) => {
     } catch (err) {
         if (err.code === 'USER_BLOCKED') {
             logger.warn(`Попытка входа заблокированного пользователя: ${username}`, {
-                ip: req.ip,
+                ip: getClientIp(req),
             });
             return res.status(403).json({ error: 'Пользователь заблокирован' });
         }
 
         logger.error(`Ошибка входа для ${username}: ` + err.message, {
             stack: err.stack,
-            ip: req.ip,
+            ip: getClientIp(req),
         });
         res.status(500).json({ error: 'Ошибка входа' });
     }

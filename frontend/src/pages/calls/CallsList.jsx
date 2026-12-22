@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useCalls, useCreateCall, useMunicipalities } from '../../hooks/useCalls';
+import { useCalls, useCreateCall, useMunicipalities, useRestoreCall } from '../../hooks/useCalls';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useAuth } from '../../context/AuthContext';
 import { decodeSampleDefinition } from '../../lib/callSampleUrl';
@@ -57,6 +57,8 @@ const EMPTY_FILTERS = {
     createdTo: '',
     receivedFrom: '',
     receivedTo: '',
+    closedFrom: '',
+    closedTo: '',
 };
 
 // «Расширенные» фильтры — если задан любой из них, панель раскрывается
@@ -65,6 +67,8 @@ const ADVANCED_KEYS = [
     'createdTo',
     'receivedFrom',
     'receivedTo',
+    'closedFrom',
+    'closedTo',
 ];
 
 const hasAdvancedFilters = (f) => ADVANCED_KEYS.some((k) => f[k] !== EMPTY_FILTERS[k]);
@@ -112,11 +116,51 @@ const getPageItems = (current, total) => {
 };
 
 
+// Ширины колонок по умолчанию (px). Пользователь может менять их мышью —
+// значения сохраняются в localStorage отдельно для каждого пользователя.
+const DEFAULT_COL_WIDTHS = {
+    call_code: 120,
+    status: 260,
+    address: 320,
+    closed_at: 140,
+    message_received_at: 150,
+    created_at: 140,
+    description: 240,
+    municipality_name: 180,
+    type: 220,
+    units_count: 90,
+};
+
+// Минимальная ширина колонки при перетаскивании
+const MIN_COL_WIDTH = 60;
+
+// Ширины колонок: значения по умолчанию + сохранённые пользователем
+const readColWidths = (key) => {
+    try {
+        const raw = localStorage.getItem(key);
+        const parsed = raw ? JSON.parse(raw) : null;
+        const result = { ...DEFAULT_COL_WIDTHS };
+        if (parsed && typeof parsed === 'object') {
+            Object.keys(DEFAULT_COL_WIDTHS).forEach((k) => {
+                const v = Number(parsed[k]);
+                if (Number.isFinite(v)) result[k] = Math.max(MIN_COL_WIDTH, Math.round(v));
+            });
+        }
+        return result;
+    } catch {
+        return { ...DEFAULT_COL_WIDTHS };
+    }
+};
+
 const CallsList = () => {
     const navigate = useNavigate();
     const { has } = usePermissions();
     const { user } = useAuth();
     const createCall = useCreateCall();
+    const restoreCall = useRestoreCall();
+    // Право видеть удалённые вызовы и восстанавливать их
+    const canRestoreCalls = has('calls.restore');
+    const [restoreError, setRestoreError] = useState('');
 
     // Персональные настройки храним отдельно для каждого пользователя
     const storageSuffix = user?.id || 'anonymous';
@@ -178,6 +222,46 @@ const CallsList = () => {
         localStorage.setItem(columnsKey, JSON.stringify(columns));
     }, [columns, columnsKey]);
 
+    // ---- Ширины колонок (задаются перетаскиванием, сохраняются для пользователя) ----
+    const colWidthsKey = `callsColWidths:${storageSuffix}`;
+    const [colWidths, setColWidths] = useState(() => readColWidths(colWidthsKey));
+
+    useEffect(() => {
+        localStorage.setItem(colWidthsKey, JSON.stringify(colWidths));
+    }, [colWidths, colWidthsKey]);
+
+    // Ключ колонки, которая сейчас растягивается (для подсветки)
+    const [resizingCol, setResizingCol] = useState(null);
+
+    const resetColWidth = (key) => {
+        setColWidths((prev) => ({ ...prev, [key]: DEFAULT_COL_WIDTHS[key] || 150 }));
+    };
+
+    // Перетаскивание границы колонки в заголовке таблицы
+    const startResize = (key, e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const startX = e.clientX;
+        const startWidth = colWidths[key] || DEFAULT_COL_WIDTHS[key] || 150;
+
+        const onMove = (ev) => {
+            const next = Math.max(MIN_COL_WIDTH, Math.round(startWidth + ev.clientX - startX));
+            setColWidths((prev) => (prev[key] === next ? prev : { ...prev, [key]: next }));
+        };
+        const onUp = () => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+            setResizingCol(null);
+        };
+
+        setResizingCol(key);
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+    };
+
+    // Ширина конкретной колонки в px
+    const colWidth = (key) => colWidths[key] || DEFAULT_COL_WIDTHS[key] || 150;
+
     const setFilter = (patch) => {
         setFilters((prev) => ({ ...prev, ...patch }));
         setPage(1);
@@ -196,6 +280,8 @@ const CallsList = () => {
         created_to: filters.createdTo || undefined,
         received_from: filters.receivedFrom || undefined,
         received_to: filters.receivedTo || undefined,
+        closed_from: filters.closedFrom || undefined,
+        closed_to: filters.closedTo || undefined,
         page,
         pageSize,
         sample_id: sampleId || undefined,
@@ -248,43 +334,47 @@ const CallsList = () => {
         setPage(1);
     };
 
-    // Классы ячеек для отдельных колонок (фиксированные ширины; таблица table-fixed)
-    const COL_WIDTH = {
-        call_code: 'w-[120px] whitespace-nowrap',
-        status: 'w-[160px]',
-        address: 'w-[320px]',
-        incident_at: 'w-[140px] whitespace-nowrap',
-        message_received_at: 'w-[140px] whitespace-nowrap',
-        created_at: 'w-[140px] whitespace-nowrap',
-        description: 'w-[240px]',
-        municipality_name: 'w-[170px]',
-        type: 'w-[170px]',
-        units_count: 'w-[90px]',
-    };
-    const cellClass = (key) => COL_WIDTH[key] || '';
+    // Минимальная ширина таблицы = сумма ширин включённых колонок:
+    // если не помещается — появляется горизонтальная прокрутка,
+    // а колонки не сжимаются, и текст не переносится на новую строку.
+    const tableMinWidth = useMemo(
+        () =>
+            orderedColumns.reduce(
+                (sum, c) => sum + (colWidths[c.key] || DEFAULT_COL_WIDTHS[c.key] || 150),
+                0
+            ),
+        [orderedColumns, colWidths]
+    );
 
     // Ячейка таблицы по ключу колонки
     const renderCell = (call, key) => {
         switch (key) {
             case 'call_code':
                 return (
-                    <span className="inline-flex items-center gap-2">
+                    <span className="flex items-center gap-2 min-w-0 max-w-full overflow-hidden">
                         <span
-                            className="inline-block h-4 w-4 rounded-sm border border-slate-300"
+                            className="inline-block h-4 w-4 shrink-0 rounded-sm border border-slate-300"
                             style={{ backgroundColor: call.color || '#e42525' }}
                             title={call.color || ''}
                         />
-                        {call.call_code || '—'}
+                        <span className="truncate min-w-0" title={call.call_code || ''}>
+                            {call.call_code || '—'}
+                        </span>
                     </span>
                 );
-            case 'incident_at':
-                return formatDateTime(call.incident_at);
+            case 'closed_at':
+                return formatDateTime(call.closed_at);
             case 'message_received_at':
                 return formatDateTime(call.message_received_at);
             case 'created_at':
                 return formatDateTime(call.created_at);
             case 'address':
-                return call.address || '—';
+                if (!call.address) return '—';
+                return (
+                    <span className="block truncate" title={call.address}>
+                        {call.address}
+                    </span>
+                );
             case 'description':
                 return call.description ? (
                     <span className="block truncate" title={call.description}>
@@ -292,14 +382,21 @@ const CallsList = () => {
                     </span>
                 ) : '—';
             case 'municipality_name':
-                return call.municipality_name || '—';
+                if (!call.municipality_name) return '—';
+                return (
+                    <span className="block truncate" title={call.municipality_name}>
+                        {call.municipality_name}
+                    </span>
+                );
             case 'type':
                 if (!call.type) return '—';
                 return (
-                    <span className="inline-flex items-center gap-2">
-                        {call.type}
+                    <span className="flex items-center gap-2 min-w-0 max-w-full">
+                        <span className="truncate min-w-0" title={call.type}>{call.type}</span>
                         {isFalseCallType(call.type) && (
-                            <Badge className="bg-rose-600 text-white">ЛОЖНЫЙ</Badge>
+                            <Badge className="bg-rose-600 text-white shrink-0 h-4 px-1.5 text-[10px] leading-none">
+                                ЛОЖНЫЙ
+                            </Badge>
                         )}
                     </span>
                 );
@@ -310,7 +407,33 @@ const CallsList = () => {
                     label: call.status,
                     badge: 'bg-slate-500 dark:bg-slate-500/40',
                 };
-                return <Badge className={`${meta.badge} text-white`}>{meta.label}</Badge>;
+                const isDeleted = call.status === 'deleted';
+                return (
+                    <span className="flex items-center gap-1.5 min-w-0 max-w-full">
+                        <Badge className={`${meta.badge} text-white shrink-0`}>{meta.label}</Badge>
+                        {isDeleted && canRestoreCalls && (
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={restoreCall.isPending}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    setRestoreError('');
+                                    restoreCall.mutate(call.id, {
+                                        onError: (err) =>
+                                            setRestoreError(
+                                                err?.response?.data?.error || 'Ошибка восстановления вызова'
+                                            ),
+                                    });
+                                }}
+                                className="h-7 shrink-0 whitespace-nowrap rounded-lg border-amber-300 bg-white/80 px-2 text-xs text-amber-800 hover:bg-white"
+                                title="Восстановить вызов"
+                            >
+                                Восстановить
+                            </Button>
+                        )}
+                    </span>
+                );
             }
             default:
                 return '—';
@@ -449,11 +572,13 @@ const CallsList = () => {
                             className="w-full"
                         >
                             <NativeSelectOption value="all">Все статусы</NativeSelectOption>
-                            {Object.entries(CALL_STATUS_META).map(([value, meta]) => (
-                                <NativeSelectOption key={value} value={value}>
-                                    {meta.label}
-                                </NativeSelectOption>
-                            ))}
+                            {Object.entries(CALL_STATUS_META)
+                                .filter(([value]) => value !== 'deleted' || canRestoreCalls)
+                                .map(([value, meta]) => (
+                                    <NativeSelectOption key={value} value={value}>
+                                        {meta.label}
+                                    </NativeSelectOption>
+                                ))}
                         </NativeSelect>
                     </div>
                 </div>
@@ -472,6 +597,12 @@ const CallsList = () => {
                             label="Время получения сообщения"
                             value={{ from: filters.receivedFrom, to: filters.receivedTo }}
                             onChange={({ from, to }) => setFilter({ receivedFrom: from, receivedTo: to })}
+                        />
+
+                        <DateRangeFilter
+                            label="Дата закрытия вызова"
+                            value={{ from: filters.closedFrom, to: filters.closedTo }}
+                            onChange={({ from, to }) => setFilter({ closedFrom: from, closedTo: to })}
                         />
                     </div>
                 )}
@@ -530,12 +661,40 @@ const CallsList = () => {
                 </div>
             ) : (
                 <div>
+                    {restoreError && (
+                        <div className="mb-3 rounded-lg border border-red-200 bg-red-50 text-red-700 px-3 py-2 text-sm">
+                            {restoreError}
+                        </div>
+                    )}
                     <div className="rounded-lg border border-slate-200 overflow-x-auto">
-                        <Table className="table-fixed">
+                        <Table className="table-fixed" style={{ minWidth: `${tableMinWidth}px` }}>
                             <TableHeader>
                                 <TableRow>
                                     {orderedColumns.map((c) => (
-                                        <TableHead key={c.key} className={cellClass(c.key)}>{c.label}</TableHead>
+                                        <TableHead
+                                            key={c.key}
+                                            className={`relative overflow-hidden select-none ${
+                                                resizingCol === c.key ? 'bg-slate-100' : ''
+                                            }`}
+                                            style={{ width: `${colWidth(c.key)}px` }}
+                                            title={c.label}
+                                        >
+                                            <span className="block truncate pr-2">{c.label}</span>
+                                            {/* Ручка изменения ширины колонки */}
+                                            <span
+                                                role="separator"
+                                                aria-orientation="vertical"
+                                                aria-label={`Изменить ширину колонки «${c.label}»`}
+                                                title="Потяните, чтобы изменить ширину (двойной клик — сбросить)"
+                                                onMouseDown={(e) => startResize(c.key, e)}
+                                                onDoubleClick={() => resetColWidth(c.key)}
+                                                className={`absolute right-0 top-0 h-full w-1.5 cursor-col-resize touch-none ${
+                                                    resizingCol === c.key
+                                                        ? 'bg-orange-400'
+                                                        : 'bg-transparent hover:bg-orange-300/70'
+                                                }`}
+                                            />
+                                        </TableHead>
                                     ))}
                                 </TableRow>
                             </TableHeader>
@@ -556,7 +715,9 @@ const CallsList = () => {
                                             ? 'call-status-report'
                                             : call.status === 'closed'
                                                 ? 'call-status-closed'
-                                                : 'call-status-open';
+                                                : call.status === 'deleted'
+                                                    ? 'call-status-deleted'
+                                                    : 'call-status-open';
                                     return (
                                         <TableRow
                                             key={call.id}
@@ -564,7 +725,11 @@ const CallsList = () => {
                                             onClick={() => navigate(`/calls/${call.id}`)}
                                         >
                                             {orderedColumns.map((c) => (
-                                                <TableCell key={c.key} className={cellClass(c.key)}>
+                                                <TableCell
+                                                    key={c.key}
+                                                    className="overflow-hidden whitespace-nowrap"
+                                                    style={{ width: `${colWidth(c.key)}px` }}
+                                                >
                                                     {renderCell(call, c.key)}
                                                 </TableCell>
                                             ))}
@@ -636,6 +801,12 @@ const CallsList = () => {
                         </div>
                     </div>
                 </div>
+            )}
+
+            {/* Слой на время растягивания колонки: держит курсор col-resize
+                и не даёт выделять текст / нажимать элементы под курсором */}
+            {resizingCol && (
+                <div className="fixed inset-0 z-40 cursor-col-resize select-none" />
             )}
 
             {/* Диалог выбора отображаемых полей */}

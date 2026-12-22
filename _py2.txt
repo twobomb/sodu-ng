@@ -1,0 +1,8 @@
+﻿row 5 type: CellRichText
+  block: 'єы. ╥хёЄютр , 1 (цшЁэ√щ рфЁхё)' | bold = True | font = Times New Roman 10.0
+  str: '\n\n'
+  block: '╬яшёрэшх яЁюшё°хёЄтш  юс√ўэ√ь °ЁшЇЄюь' | bold = False | font = Times New Roman 10.0
+  str: '\n\n'
+  block: '10:53 Ч ╤юс√Єшх юс√ўэ√ь °ЁшЇЄюь' | bold = False | font = Times New Roman 10.0
+FOUND: True
+sheets: ['╦шёЄ1']

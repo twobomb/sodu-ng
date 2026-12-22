@@ -12,6 +12,8 @@ const exportSchema = Joi.object({
     prinyal_fio: Joi.string().trim().max(300).allow('', null).default(''),
     proveril_zvanie: Joi.string().trim().max(200).allow('', null).default(''),
     proveril_fio: Joi.string().trim().max(300).allow('', null).default(''),
+    // Предобработка сокращённых названий подразделений в графе E (по умолчанию включена)
+    preprocess_names: Joi.boolean().default(true),
 });
 
 // POST /api/call-journal/export

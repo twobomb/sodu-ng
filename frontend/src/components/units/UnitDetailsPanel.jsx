@@ -204,39 +204,6 @@ const UnitDetailsPanel = ({ unit, onClose }) => {
             )}
         </div>
 
-            {/* Личный состав, привязанный к технике */}
-            {canViewPersonnel && (
-                <div className="p-4 border-b border-slate-100 min-h-0 max-h-56 overflow-y-auto">
-                    <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-slate-400 mb-1.5">
-                        <Users className="h-3 w-3" />
-                        Личный состав
-                    </div>
-                    {attachedPersonnel.length === 0 ? (
-                        <div className="text-xs text-slate-400">Люди не привязаны</div>
-                    ) : (
-                        <div className="space-y-2">
-                            {attachedPersonnel.map((p) => (
-                                <div key={p.id} className="text-xs">
-                                    <div className="font-medium text-slate-800 truncate">
-                                        {p.full_name}
-                                    </div>
-                                    <div className="text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                        {p.rank_name && <span>{p.rank_name}</span>}
-                                        {p.position && <span>· {p.position}</span>}
-                                        {p.phone && (
-                                            <span className="inline-flex items-center gap-1">
-                                                <Phone className="h-3 w-3" />
-                                                {p.phone}
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
-            )}
-
             {/* История — здесь скролл и бесконечная подгрузка */}
             <div
                 ref={scrollRef}

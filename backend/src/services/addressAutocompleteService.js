@@ -1,5 +1,7 @@
 const path = require('path');
 const fs = require('fs');
+// Нормализация адресных строк — общая с scripts/fiasBackfillLower.js
+const { normalize } = require('../utils/addressNormalize');
 
 // ---------- Подключение к SQLite ----------
 // Путь к БД настраивается через переменную окружения ADDRESS_DB_PATH,
@@ -121,14 +123,7 @@ function getDbError() {
 isDbAvailable();
 
 // ---------- Нормализация ----------
-function normalize(s) {
-    return String(s || '')
-        .toLowerCase()
-        .replace(/ё/g, 'е')
-        .replace(/[.,;:!?()"'`«»]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-}
+// normalize() подключается сверху файла (shared с scripts/fiasBackfillLower.js)
 
 // ---------- Автомиграция ----------
 function ensureLowerColumns(instance) {

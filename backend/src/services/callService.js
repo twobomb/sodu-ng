@@ -1,7 +1,7 @@
 const pool = require('../db/pool');
 const { v4: uuidv4 } = require('uuid');
-const { colorFor, decorateCall, NEW_CALL_CODE, DEFAULT_COLOR } = require('../utils/callIdentity');
-const { CALL_TYPES, CALL_RANKS, CALL_STATUSES } = require('../config/callEnums');
+const { decorateCall, NEW_CALL_CODE, DEFAULT_COLOR } = require('../utils/callIdentity');
+const { CALL_TYPES, CALL_RANKS, CALL_STATUSES, CALL_STATUS_DELETED } = require('../config/callEnums');
 const { buildSampleWhere } = require('./callQueryBuilder');
 
 // ============================================================
@@ -9,13 +9,13 @@ const { buildSampleWhere } = require('./callQueryBuilder');
 // ============================================================
 const SELECT_CALL_BASE = `
   c.id, c.status, c.type, c.rank,
-  c.incident_at, c.message_received_at,
+  c.message_received_at,
   c.department_id, c.municipality_id, c.address,
   c.object_name,
   c.dispatch_at, c.arrival_at,
   c.localization_at, c.open_fire_eliminated_at, c.fire_eliminated_at, c.first_barrel_at,
-  c.description, c.created_by, c.created_at, c.updated_at,
-  c.fire_area, c.area_type,
+  c.closed_at, c.description, c.created_by, c.created_at, c.updated_at,
+  c.area_type,
   c.fire_category_id, c.fire_cause_id, c.fire_cause_other,
   c.not_accounted_fire, c.not_accounted_reason_id,
   c.victims_dead_total, c.victims_dead_children, c.victims_dead_data,
@@ -23,7 +23,6 @@ const SELECT_CALL_BASE = `
   c.victims_rescued_total, c.victims_rescued_children, c.victims_rescued_data,
   c.victims_evacuated_total, c.victims_evacuated_children,
   c.dtp_circumstances, c.dtp_vehicle_marks, c.dtp_work_description,
-  c.involved_staff,
   c.involved_other_means,
   c.fire_leaders,
   c.fire_extinguishing_means,
@@ -130,7 +129,7 @@ const getCalls = async (filters = {}, opts = {}) => {
     // Видимость по привязанным подразделениям.
     // can_view_all видит все вызовы (включая без привязки), остальные — только те,
     // в привязке которых есть хотя бы одно подразделение пользователя.
-    if (!opts.canViewAll) {
+    if (!opts.canViewAll && !(filters.status === CALL_STATUS_DELETED && opts.canRestore)) {
         const deptIds = opts.departmentIds || [];
         conds.push(
             `EXISTS (SELECT 1 FROM call_departments cd WHERE cd.call_id = c.id AND cd.department_id = ANY($${i++}))`
@@ -139,9 +138,28 @@ const getCalls = async (filters = {}, opts = {}) => {
     }
 
     const status = filters.status || 'all';
-    if (status && status !== 'all') {
+    const wantDeleted = status === CALL_STATUS_DELETED;
+
+    const pageSizes = [10, 25, 50, 100];
+    const pageSize = pageSizes.includes(Number(filters.pageSize))
+        ? Number(filters.pageSize)
+        : 25;
+    const page = Math.max(1, parseInt(filters.page, 10) || 1);
+
+    // Удалённые вызовы доступны только пользователям с правом восстановления
+    if (wantDeleted && !opts.canRestore) {
+        return { items: [], total: 0, page, pageSize };
+    }
+
+    if (wantDeleted) {
+        conds.push(`c.status = '${CALL_STATUS_DELETED}'`);
+    } else if (status && status !== 'all') {
         conds.push(`c.status = $${i++}`);
         params.push(status);
+    }
+    // Удалённые вызовы нигде не учитываются (кроме явного фильтра «Удалён»)
+    if (!wantDeleted) {
+        conds.push(`c.status <> '${CALL_STATUS_DELETED}'`);
     }
 
     if (filters.type && filters.type !== 'all') {
@@ -158,14 +176,6 @@ const getCalls = async (filters = {}, opts = {}) => {
         );
         params.push(`%${filters.search}%`);
         i++;
-    }
-    if (filters.date_from) {
-        conds.push(`c.incident_at >= $${i++}`);
-        params.push(filters.date_from);
-    }
-    if (filters.date_to) {
-        conds.push(`c.incident_at <= $${i++}`);
-        params.push(filters.date_to);
     }
     // Фильтр по дате создания (created_at) — начало дня включительно
     if (filters.created_from) {
@@ -192,6 +202,18 @@ const getCalls = async (filters = {}, opts = {}) => {
         i++;
     }
 
+    // Фильтр по дате закрытия вызова (closed_at) — диапазон по датам
+    if (filters.closed_from) {
+        conds.push(`c.closed_at >= $${i}::date`);
+        params.push(filters.closed_from);
+        i++;
+    }
+    if (filters.closed_to) {
+        conds.push(`c.closed_at < ($${i}::date + interval '1 day')`);
+        params.push(filters.closed_to);
+        i++;
+    }
+
     // Дополнительный фильтр по определению выборки (конструктор запросов).
     // Определение приходит строкой JSON (или объектом) и строится безопасным
     // построителем: поля/операторы — только из белого списка, значения — через параметры.
@@ -213,11 +235,6 @@ const getCalls = async (filters = {}, opts = {}) => {
 
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
 
-    const pageSizes = [10, 25, 50, 100];
-    const pageSize = pageSizes.includes(Number(filters.pageSize))
-        ? Number(filters.pageSize)
-        : 25;
-    const page = Math.max(1, parseInt(filters.page, 10) || 1);
     const offset = (page - 1) * pageSize;
 
     const totalRes = await pool.query(
@@ -265,32 +282,7 @@ const getMonitorCalls = async (userId, canViewAll, departmentIds = []) => {
     );
 
     const calls = res.rows.map(decorateCall);
-    // Привлекаемый л/с хранится в jsonb как список ссылок на подразделения
-    // (только id) плюс произвольные наименования. Для мониторинга подставляем
-    // наименования подразделений, чтобы страница не зависела от доступа к
-    // справочнику подразделений.
-    const staffDeptIds = new Set();
     for (const call of calls) {
-        for (const row of (Array.isArray(call.involved_staff) ? call.involved_staff : [])) {
-            if (row?.department_id) staffDeptIds.add(row.department_id);
-        }
-    }
-    const staffDeptNames = new Map();
-    if (staffDeptIds.size) {
-        const dres = await pool.query(
-            'SELECT id, name FROM departments WHERE id = ANY($1)',
-            [[...staffDeptIds]]
-        );
-        for (const row of dres.rows) staffDeptNames.set(row.id, row.name);
-    }
-    for (const call of calls) {
-        if (Array.isArray(call.involved_staff)) {
-            call.involved_staff = call.involved_staff.map((row) =>
-                row?.department_id
-                    ? { ...row, department_name: staffDeptNames.get(row.department_id) || null }
-                    : row
-            );
-        }
         call.units = await getCallUnits(call.id);
         call.events = await getCallEvents(call.id);
     }
@@ -356,17 +348,11 @@ const createCall = async (userId, canViewAll) => {
         }
     }
 
-    // Новому вызову сразу ставим идентификатор «НОВЫЙ ВЫЗОВ» и цвет по номеру.
-    // Идентификатор больше не генерируется — его задаёт пользователь вручную.
-    const numRes = await pool.query('SELECT number FROM calls WHERE id = $1', [id]);
-    const number = Number(numRes.rows[0].number);
+    // Новому вызову сразу ставим идентификатор «НОВЫЙ ВЫЗОВ» и цвет по умолчанию.
+    // Идентификатор не генерируется — его задаёт пользователь вручную.
     await pool.query(
         `UPDATE calls SET call_code = $1, color = $2 WHERE id = $3`,
-        [
-            NEW_CALL_CODE,
-            Number.isInteger(number) && number >= 1 ? colorFor(number) : DEFAULT_COLOR,
-            id,
-        ]
+        [NEW_CALL_CODE, DEFAULT_COLOR, id]
     );
 
     const call = await getCallById(id);
@@ -382,7 +368,6 @@ const createCall = async (userId, canViewAll) => {
 const UPDATE_COLUMNS = [
     'type',
     'rank',
-    'incident_at',
     'message_received_at',
     'department_id',
     'municipality_id',
@@ -395,7 +380,6 @@ const UPDATE_COLUMNS = [
     'fire_eliminated_at',
     'first_barrel_at',
     'description',
-    'fire_area',
     'area_type',
     'fire_category_id',
     'fire_cause_id',
@@ -415,7 +399,6 @@ const UPDATE_COLUMNS = [
     'dtp_circumstances',
     'dtp_vehicle_marks',
     'dtp_work_description',
-    'involved_staff',
     'involved_other_means',
     'fire_leaders',
     'fire_extinguishing_means',
@@ -437,7 +420,6 @@ const updateCall = async (id, data) => {
             if (
                 col.endsWith('_data') ||
                 col === 'dtp_vehicle_marks' ||
-                col === 'involved_staff' ||
                 col === 'involved_other_means' ||
                 col === 'fire_leaders' ||
                 col === 'fire_extinguishing_means' ||
@@ -456,7 +438,7 @@ const updateCall = async (id, data) => {
     params.push(id);
 
     const res = await pool.query(
-        `UPDATE calls SET ${fields.join(', ')} WHERE id = $${i} RETURNING id`,
+        `UPDATE calls SET ${fields.join(', ')} WHERE id = $${i} AND status <> '${CALL_STATUS_DELETED}' RETURNING id`,
         params
     );
     if (!res.rows.length) return null;
@@ -467,9 +449,36 @@ const updateCall = async (id, data) => {
 // СМЕНА СТАТУСА
 // ============================================================
 const setCallStatus = async (id, status) => {
+    // При ПЕРВОМ закрытии вызова проставляем дату закрытия (closed_at).
+    // Повторные закрытия дату не меняют — она фиксируется один раз.
     const res = await pool.query(
-        `UPDATE calls SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING id`,
+        `UPDATE calls
+         SET status = $1,
+             closed_at = CASE
+                 WHEN $1 = 'closed' AND closed_at IS NULL THEN NOW()
+                 ELSE closed_at
+             END,
+             updated_at = NOW()
+         WHERE id = $2 AND status <> '${CALL_STATUS_DELETED}'
+         RETURNING id`,
         [status, id]
+    );
+    if (!res.rows.length) return null;
+    return getCallById(id);
+};
+
+// ============================================================
+// ДАТА ЗАКРЫТИЯ ВЫЗОВА (ручное редактирование установленной даты)
+// Менять можно только уже установленную дату (право calls.edit_close_date).
+// ============================================================
+const updateCallCloseDate = async (id, closedAt) => {
+    const res = await pool.query(
+        `UPDATE calls SET closed_at = $1, updated_at = NOW()
+         WHERE id = $2
+           AND closed_at IS NOT NULL
+           AND status <> '${CALL_STATUS_DELETED}'
+         RETURNING id`,
+        [closedAt, id]
     );
     if (!res.rows.length) return null;
     return getCallById(id);
@@ -581,11 +590,66 @@ const setCallDepartments = async (callId, deptIds) => {
 };
 
 // ============================================================
-// УДАЛЕНИЕ ВЫЗОВА
+// УДАЛЕНИЕ ВЫЗОВА (мягкое — с возможностью восстановления)
+// Вызов переводится в статус «Удалён», техника отвязывается от него,
+// в deleted_from_status запоминается прежний статус для восстановления.
 // ============================================================
 const deleteCall = async (id) => {
-    const res = await pool.query('DELETE FROM calls WHERE id = $1 RETURNING id', [id]);
-    return res.rows.length > 0;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+
+        const cur = await client.query(
+            `SELECT id, status FROM calls WHERE id = $1 FOR UPDATE`,
+            [id]
+        );
+        if (!cur.rows.length || cur.rows[0].status === CALL_STATUS_DELETED) {
+            await client.query('ROLLBACK');
+            return false;
+        }
+
+        await client.query(
+            `UPDATE calls
+             SET status = $1,
+                 deleted_from_status = $2,
+                 deleted_at = NOW(),
+                 updated_at = NOW()
+             WHERE id = $3`,
+            [CALL_STATUS_DELETED, cur.rows[0].status, id]
+        );
+
+        // Отвязываем технику от удалённого вызова (как при физическом удалении:
+        // FK units.call_id → ON DELETE SET NULL). Строки call_units сохраняем —
+        // при восстановлении вызова привлекаемая техника вернётся.
+        await client.query('UPDATE units SET call_id = NULL WHERE call_id = $1', [id]);
+
+        await client.query('COMMIT');
+        return true;
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
+// ============================================================
+// ВОССТАНОВЛЕНИЕ УДАЛЁННОГО ВЫЗОВА
+// Возвращает статус, который был до удаления (или «Открытый»).
+// ============================================================
+const restoreCall = async (id) => {
+    const res = await pool.query(
+        `UPDATE calls
+         SET status = COALESCE(deleted_from_status, 'processing'),
+             deleted_from_status = NULL,
+             deleted_at = NULL,
+             updated_at = NOW()
+         WHERE id = $1 AND status = $2
+         RETURNING id`,
+        [id, CALL_STATUS_DELETED]
+    );
+    if (!res.rows.length) return null;
+    return getCallById(id);
 };
 
 // ============================================================
@@ -594,7 +658,7 @@ const deleteCall = async (id) => {
 const updateCallIdentity = async (id, { call_code, color }) => {
     const res = await pool.query(
         `UPDATE calls SET call_code = $1, color = $2, updated_at = NOW()
-         WHERE id = $3
+         WHERE id = $3 AND status <> '${CALL_STATUS_DELETED}'
          RETURNING id`,
         [call_code, color || null, id]
     );
@@ -606,6 +670,7 @@ module.exports = {
     CALL_TYPES,
     CALL_RANKS,
     CALL_STATUSES,
+    CALL_STATUS_DELETED,
     getUserDepartmentIds,
     getAccessibleMunicipalities,
     getCalls,
@@ -616,7 +681,9 @@ module.exports = {
     createCall,
     updateCall,
     deleteCall,
+    restoreCall,
     updateCallIdentity,
+    updateCallCloseDate,
     setCallStatus,
     setCallUnits,
     addCallEvent,

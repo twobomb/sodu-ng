@@ -375,10 +375,8 @@ const DEFAULT_COLOR = '#e42525';
 
 const decorateCall = (call) => {
     if (!call) return call;
-    const n = Number(call.number);
-    const ok = Number.isInteger(n) && n >= 1;
     if (!call.call_code) call.call_code = NEW_CALL_CODE;
-    if (!call.color) call.color = ok ? colorFor(n) : DEFAULT_COLOR;
+    if (!call.color) call.color = DEFAULT_COLOR;
     return call;
 };
 

@@ -41,7 +41,6 @@ const updateUnitSchema = Joi.object({
     plate_number: Joi.string().allow('', null).max(50),
     type_id: Joi.string().uuid().allow(null),
     department_id: Joi.string().uuid(),
-    squad_number: Joi.number().integer().min(1).max(10).allow(null),
     show_in_grid: Joi.boolean(),
 });
 
@@ -56,6 +55,8 @@ const changeStatusSchema = Joi.object({
 });
 
 const updateMetricsSchema = Joi.object({
+    // Отделение (номер отделения/расчёта) редактируется вместе с показателями
+    squad_number: Joi.number().integer().min(1).max(10).allow(null),
     fuel_gasoline: Joi.alternatives().try(Joi.number().min(0), Joi.string().allow('', null)).allow(null).empty(''),
     fuel_diesel: Joi.alternatives().try(Joi.number().min(0), Joi.string().allow('', null)).allow(null).empty(''),
     foam_agent: Joi.alternatives().try(Joi.number().min(0), Joi.string().allow('', null)).allow(null).empty(''),

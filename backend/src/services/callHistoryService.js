@@ -15,6 +15,8 @@ const ACTIONS = {
     EVENTS: 'events',
     ACCESS: 'access',
     IDENTITY: 'identity',
+    DELETED: 'deleted',
+    RESTORED: 'restored',
 };
 
 // Названия статусов вызова (совпадают с подписями в интерфейсе)
@@ -22,6 +24,7 @@ const STATUS_LABELS = {
     processing: 'Открытый',
     closed: 'Закрыт',
     report_preparation: 'Подготовка отчёта',
+    deleted: 'Удалён',
 };
 
 const statusNote = (status) =>

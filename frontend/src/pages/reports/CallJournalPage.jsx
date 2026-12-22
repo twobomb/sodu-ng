@@ -22,6 +22,8 @@ const CallJournalPage = () => {
     const [date, setDate] = useState(yesterdayIso);
     const [dateFrom, setDateFrom] = useState(yesterdayIso);
     const [dateTo, setDateTo] = useState(yesterdayIso);
+    // Предобработка сокращённых названий подразделений в графе E (по умолчанию включена)
+    const [preprocessNames, setPreprocessNames] = useState(true);
 
     const [officers, setOfficers] = useState({
         sdal_zvanie: '',
@@ -75,6 +77,7 @@ const CallJournalPage = () => {
                 prinyal_fio: officers.prinyal_fio.trim(),
                 proveril_zvanie: officers.proveril_zvanie.trim(),
                 proveril_fio: officers.proveril_fio.trim(),
+                preprocess_names: preprocessNames,
             });
             const { base64, filename } = res.data;
 
@@ -108,7 +111,7 @@ const CallJournalPage = () => {
                 </h1>
                 <p className="text-sm text-slate-400">
                     Формирование xlsx-файла по шаблону. Вызовы выбираются по полю
-                    «Время получения сообщения».
+                    «Дата закрытия вызова».
                 </p>
             </div>
 
@@ -174,6 +177,26 @@ const CallJournalPage = () => {
                         </div>
                     </div>
                 )}
+            </div>
+
+            {/* Предобработка названий подразделений */}
+            <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                        type="checkbox"
+                        checked={preprocessNames}
+                        onChange={(e) => setPreprocessNames(e.target.checked)}
+                        className="h-4 w-4 accent-orange-600"
+                    />
+                    <span className="text-sm text-slate-700">
+                        Выполнять предобработку названий подразделений
+                    </span>
+                </label>
+                <p className="text-xs text-slate-400 mt-1">
+                    Если в сокращённом названии подразделения есть «ПСЧ», из него убирается
+                    «&lt;номер&gt; ПСО»: например, «1 ПСЧ 1 ПСО» → «1 ПСЧ». Названия без «ПСЧ»
+                    (например, «1 ПСО ФПС ГПС») не меняются.
+                </p>
             </div>
 
             {/* Дежурство и проверка */}

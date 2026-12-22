@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useBlocker } from 'react-router-dom';
-import { useCall, useMunicipalities, useUpdateCall, useDeleteCall, useUpdateCallIdentity, useSetCallStatus, useSetCallUnits, useAddCallEvent, useDeleteCallEvent, useCallDepartments, useSetCallDepartments, useEventTemplates, useCreateEventTemplate, useDeleteEventTemplate, useObjectTemplates, useCreateObjectTemplate, useDeleteObjectTemplate, useCallHistory } from '../../hooks/useCalls';
+import { useCall, useMunicipalities, useUpdateCall, useDeleteCall, useRestoreCall, useUpdateCallIdentity, useUpdateCallCloseDate, useSetCallStatus, useSetCallUnits, useAddCallEvent, useDeleteCallEvent, useCallDepartments, useSetCallDepartments, useEventTemplates, useCreateEventTemplate, useDeleteEventTemplate, useObjectTemplates, useCreateObjectTemplate, useDeleteObjectTemplate, useCallHistory } from '../../hooks/useCalls';
 import { useUnits, useUnitStatuses, useChangeUnitStatus, useAvailableCalls } from '../../hooks/useUnits';
 import { useDepartments } from '../../hooks/useDepartments';
 import { useAuth } from '../../context/AuthContext';
@@ -22,6 +22,7 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import VictimsGroup from '../../components/calls/VictimsGroup';
 import ObjectParamsBlock from '../../components/calls/ObjectParamsBlock';
 import CallIdentityDialog from '../../components/calls/CallIdentityDialog';
+import AddUnitDialog from '../../components/calls/AddUnitDialog';
 import {
     Dialog,
     DialogContent,
@@ -39,11 +40,10 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { ArrowLeft, Save, Plus, Trash2, Loader2, Siren, User, ChevronDown, Shield, Search, Map as MapIcon, Globe, History, Pencil } from 'lucide-react';
+import { ArrowLeft, Save, Plus, Trash2, Loader2, Siren, User, ChevronDown, Shield, Search, Map as MapIcon, Globe, History, Pencil, RotateCcw } from 'lucide-react';
 
 // Поля-даты вызова (в БД — timestamptz)
 const DATETIME_FIELDS = [
-    'incident_at',
     'message_received_at',
     'dispatch_at',
     'arrival_at',
@@ -74,6 +74,8 @@ const HISTORY_ACTION_META = {
     events: { label: 'Ход событий', cls: 'bg-violet-100 text-violet-700 border-violet-200' },
     access: { label: 'Доступ', cls: 'bg-indigo-100 text-indigo-700 border-indigo-200' },
     identity: { label: 'Идентификатор', cls: 'bg-teal-100 text-teal-700 border-teal-200' },
+    deleted: { label: 'Удаление', cls: 'bg-amber-100 text-amber-800 border-amber-300' },
+    restored: { label: 'Восстановление', cls: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
 };
 
 // Поля-числа пострадавших
@@ -93,7 +95,6 @@ const VICTIM_DATA_FIELDS = [
 const EMPTY_FORM = {
     type: 'Пожар',
     rank: '',
-    incident_at: '',
     message_received_at: '',
     municipality_id: '',
     address: '',
@@ -104,7 +105,6 @@ const EMPTY_FORM = {
     fire_eliminated_at: '',
     first_barrel_at: '',
     description: '',
-    fire_area: '',
     area_type: 'urban',
     fire_category_id: '',
     fire_cause_id: '',
@@ -119,7 +119,6 @@ const EMPTY_FORM = {
     dtp_circumstances: '',
     dtp_vehicle_marks: [],
     dtp_work_description: '',
-    involved_staff: [],
     involved_other_means: [],
     fire_leaders: [],
     fire_extinguishing_means: [],
@@ -137,7 +136,6 @@ const fromServer = (call) => {
     f.municipality_id = call?.municipality_id || '';
     f.address = call?.address || '';
     f.description = call?.description || '';
-    f.fire_area = call?.fire_area ?? '';
     f.area_type = call?.area_type || 'urban';
     f.fire_category_id = call?.fire_category_id || '';
     f.fire_cause_id = call?.fire_cause_id || '';
@@ -150,7 +148,6 @@ const fromServer = (call) => {
     f.dtp_circumstances = call?.dtp_circumstances || '';
     f.dtp_vehicle_marks = Array.isArray(call?.dtp_vehicle_marks) ? call.dtp_vehicle_marks : [];
     f.dtp_work_description = call?.dtp_work_description || '';
-    f.involved_staff = Array.isArray(call?.involved_staff) ? call.involved_staff : [];
     f.involved_other_means = Array.isArray(call?.involved_other_means) ? call.involved_other_means : [];
     f.fire_leaders = Array.isArray(call?.fire_leaders) ? call.fire_leaders : [];
     f.fire_extinguishing_means = Array.isArray(call?.fire_extinguishing_means) ? call.fire_extinguishing_means : [];
@@ -408,7 +405,9 @@ const CallDetail = () => {
 
     const updateCall = useUpdateCall();
     const deleteCall = useDeleteCall();
+    const restoreCall = useRestoreCall();
     const updateIdentity = useUpdateCallIdentity();
+    const updateCloseDate = useUpdateCallCloseDate();
     const setStatus = useSetCallStatus();
     const setUnits = useSetCallUnits();
     const addEvent = useAddCallEvent();
@@ -426,18 +425,25 @@ const CallDetail = () => {
     const call = callQuery.data;
     const callStatus = call?.status;
 
-    const canChangeStatus = has('calls.update_status') &&
+    const canChangeStatus = callStatus !== 'deleted' &&
+        has('calls.update_status') &&
         (callStatus !== 'closed' || has('calls.update_closed'));
-    const canEdit = callStatus === 'closed'
-        ? has('calls.update_closed')
-        : has('calls.update');
+    const canEdit = callStatus === 'deleted'
+        ? false
+        : callStatus === 'closed'
+            ? has('calls.update_closed')
+            : has('calls.update');
 
     // Право управлять справочником параметров/значений блока «Объекты»
     const canManageObjectParams = isDeveloper || has('calls.manage_object_params');
     // Право удаления вызовов
     const canDeleteCall = has('calls.delete');
+    // Право восстановления удалённых вызовов
+    const canRestoreCall = has('calls.restore');
     // Право редактирования идентификатора и цвета вызова
-    const canEditIdentity = has('calls.edit_identity');
+    const canEditIdentity = has('calls.edit_identity') && callStatus !== 'deleted';
+    // Право изменения установленной даты закрытия вызова
+    const canEditCloseDate = has('calls.edit_close_date');
 
     // ---------- Форма (локальное редактирование) ----------
     const [formData, setFormData] = useState(EMPTY_FORM);
@@ -448,6 +454,37 @@ const CallDetail = () => {
     // Диалог редактирования идентификатора/цвета вызова
     const [identityOpen, setIdentityOpen] = useState(false);
     const [identityError, setIdentityError] = useState('');
+
+    // Дата закрытия вызова:
+    //  • пустая (вызов ещё ни разу не закрывался) → редактировать нельзя;
+    //  • установленную дату может менять только пользователь с правом calls.edit_close_date.
+    const [closedAtDraft, setClosedAtDraft] = useState('');
+    const [closeDateError, setCloseDateError] = useState('');
+    const closedAtSavedLocal = toLocalInput(call?.closed_at);
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setClosedAtDraft(toLocalInput(call?.closed_at));
+    }, [call?.closed_at]);
+    const closedAtDirty = !!call?.closed_at && closedAtDraft !== closedAtSavedLocal;
+    const canEditCloseDateValue = canEditCloseDate && !!call?.closed_at && callStatus !== 'deleted';
+
+    const handleSaveCloseDate = () => {
+        if (!call || !closedAtDirty || updateCloseDate.isPending) return;
+        if (!closedAtDraft) {
+            setCloseDateError('Дату закрытия вызова нельзя очистить');
+            return;
+        }
+        setCloseDateError('');
+        updateCloseDate.mutate(
+            { id: call.id, data: { closed_at: toIso(closedAtDraft) } },
+            {
+                onError: (err) =>
+                    setCloseDateError(
+                        err?.response?.data?.error || 'Ошибка изменения даты закрытия'
+                    ),
+            }
+        );
+    };
 
     // Настройки СОДУ (глобальные): карта и автодополнение адреса
     const { data: soduSettings } = useSoduSettings();
@@ -579,7 +616,6 @@ const CallDetail = () => {
             municipality_id: formData.municipality_id ? formData.municipality_id : null,
             address: formData.address || '',
             description: formData.description || '',
-            fire_area: formData.fire_area === '' || formData.fire_area === null ? null : Number(formData.fire_area),
             area_type: formData.area_type || 'urban',
             fire_category_id: formData.fire_category_id || null,
             fire_cause_id: formData.fire_cause_id || null,
@@ -596,12 +632,6 @@ const CallDetail = () => {
         payload.dtp_circumstances = formData.dtp_circumstances || '';
         payload.dtp_vehicle_marks = formData.dtp_vehicle_marks || [];
         payload.dtp_work_description = formData.dtp_work_description || '';
-        payload.involved_staff = (formData.involved_staff || []).map((row) => ({
-            department_id: row.department_id || null,
-            uid: row.uid || null,
-            name: row.name || '',
-            count: row.count === '' || row.count == null ? 0 : Number(row.count) || 0,
-        }));
         payload.involved_other_means = (formData.involved_other_means || []).map((row) => ({
             uid: row.uid || null,
             name: row.name || '',
@@ -619,6 +649,7 @@ const CallDetail = () => {
         }));
         payload.gdzs_used = !!formData.gdzs_used;
         payload.gdzs_units = (formData.gdzs_units || []).map((row) => ({
+            subdivision: (row.subdivision || '').trim(),
             people: row.people === '' || row.people == null ? 0 : Number(row.people) || 0,
             minutes: row.minutes === '' || row.minutes == null ? 0 : Number(row.minutes) || 0,
         }));
@@ -662,10 +693,12 @@ const CallDetail = () => {
 
     // ---------- Техника ----------
     const [unitToRemove, setUnitToRemove] = useState(null);
+    // Диалог добавления привлекаемой техники
+    const [addUnitOpen, setAddUnitOpen] = useState(false);
+    const [unitAddError, setUnitAddError] = useState(null);
     const attachedUnits = call?.units || [];
     const attachedIds = new Set(attachedUnits.map((u) => u.unit_id));
     const availableUnits = Array.isArray(unitsQuery.data) ? unitsQuery.data : (unitsQuery.data?.data || []);
-    const availableUnitList = availableUnits.filter((u) => !attachedIds.has(u.id));
 
     const allStatuses = Array.isArray(unitStatusesQuery.data) ? unitStatusesQuery.data : [];
     const availableCallsRows = Array.isArray(availableCallsQuery.data) ? availableCallsQuery.data : [];
@@ -703,65 +736,6 @@ const CallDetail = () => {
         (d) => !accessSearch.trim() || String(d.name || '').toLowerCase().includes(accessSearch.toLowerCase())
     );
 
-    // ---------- Селект техники: группировка по подразделениям ----------
-    // Порядок подразделений — как в «Списке подразделений» (иерархия: родитель → дети,
-    // внутри уровня по sort_order/имени, как отдаёт useDepartments()).
-    const deptOrder = useMemo(() => {
-        const childrenMap = new Map();
-        const deptSet = new Set(allDepts.map((d) => d.id));
-        const roots = [];
-        for (const d of allDepts) {
-            if (d.parent_id && deptSet.has(d.parent_id)) {
-                if (!childrenMap.has(d.parent_id)) childrenMap.set(d.parent_id, []);
-                childrenMap.get(d.parent_id).push(d);
-            } else {
-                roots.push(d);
-            }
-        }
-        const order = [];
-        const walk = (nodes) => {
-            for (const n of nodes) {
-                order.push(n);
-                walk(childrenMap.get(n.id) || []);
-            }
-        };
-        // allDepts уже отсортирован по sort_order/имени (см. departmentService)
-        for (const c of childrenMap.values()) c.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || String(a.name || '').localeCompare(String(b.name || ''), 'ru'));
-        walk(roots);
-        return order;
-    }, [allDepts]);
-
-    // Группы техники по подразделениям. Порядок техники внутри группы сохраняется —
-    // useUnits() уже возвращает её отсортированной (sort_order, created_at), как в «Списке техники».
-    const unitOptionGroups = useMemo(() => {
-        const map = new Map();
-        for (const u of availableUnitList) {
-            if (!map.has(u.department_id)) {
-                map.set(u.department_id, {
-                    key: u.department_id || '__none__',
-                    label: u.department_name || 'Без подразделения',
-                    options: [],
-                });
-            }
-            map.get(u.department_id).options.push({
-                value: u.id,
-                label: u.name,
-                extra: [u.type_short_name, u.plate_number, u.department_name].filter(Boolean).join(' · '),
-            });
-        }
-        const ordered = [];
-        for (const d of deptOrder) {
-            const g = map.get(d.id);
-            if (g) {
-                ordered.push(g);
-                map.delete(d.id);
-            }
-        }
-        // Подразделения, которых нет в справочнике прав пользователя — в конец списка
-        for (const g of map.values()) ordered.push(g);
-        return ordered;
-    }, [availableUnitList, deptOrder]);
-
     const handleApplyUnitStatus = (payload) => {
         const { unit_id, ...data } = payload;
         setUnitErr(null);
@@ -791,10 +765,26 @@ const CallDetail = () => {
         );
     };
 
+    // Открытие диалога добавления техники: всегда запрашиваем свежий список
+    // с сервера — статусы техники могли измениться с момента загрузки карточки.
+    const openAddUnitDialog = () => {
+        setUnitAddError(null);
+        setAddUnitOpen(true);
+        unitsQuery.refetch();
+        unitStatusesQuery.refetch();
+    };
+
     const handleAddUnit = (unitId) => {
         if (!unitId || !call || setUnits.isPending) return;
         if (attachedIds.has(unitId)) return;
-        setUnits.mutate({ id, unitIds: [...attachedIds, unitId] });
+        setUnitAddError(null);
+        setUnits.mutate(
+            { id, unitIds: [...attachedIds, unitId] },
+            {
+                onError: (e) =>
+                    setUnitAddError(e?.response?.data?.error || 'Не удалось добавить технику'),
+            }
+        );
     };
     const confirmRemoveUnit = () => {
         if (!unitToRemove) return;
@@ -808,9 +798,6 @@ const CallDetail = () => {
     const [eventAt, setEventAt] = useState(nowLocalInput());
     const [eventText, setEventText] = useState('');
     const [eventToDelete, setEventToDelete] = useState(null);
-    const [pendingStaffDelete, setPendingStaffDelete] = useState(null);
-    // Ввод названия произвольного «поля» в личном составе + подтверждение удаления РТП
-    const [staffCustomName, setStaffCustomName] = useState('');
     // Привлечённые технические средства других ведомств
     const [otherMeansName, setOtherMeansName] = useState('');
     const [pendingOtherMeanDelete, setPendingOtherMeanDelete] = useState(null);
@@ -987,52 +974,6 @@ const CallDetail = () => {
     const evacTotal = Number(formData.victims_evacuated_total);
     const evacChildren = Number(formData.victims_evacuated_children);
     const evacInvalid = !isNaN(evacTotal) && !isNaN(evacChildren) && evacTotal > 0 && evacChildren > evacTotal;
-// ---------- Привлекаемый личный состав ----------
-    const staffRows = Array.isArray(formData.involved_staff) ? formData.involved_staff : [];
-    const deptNameById = {};
-    for (const d of allDepts) deptNameById[d.id] = d.name || d.full_name || d.id;
-    // Стабильный ключ строки: у произвольных полей — uid, у подразделений — id
-    const staffKey = (row) => (row?.uid ? `u${row.uid}` : `d${row.department_id}`);
-    const addedStaffDeptIds = new Set(staffRows.map((r) => r.department_id).filter(Boolean));
-    // Добавлению доступны только подразделения, к которым есть доступ у пользователя
-    const staffAddableDepts = flatAccessDepts.filter((d) => !addedStaffDeptIds.has(d.id));
-
-    const setStaffCount = (key, val) => {
-        const valNum = val === '' || val == null ? 0 : Number(val);
-        setField('involved_staff', staffRows.map((r) =>
-            staffKey(r) === key ? { ...r, count: isNaN(valNum) ? 0 : valNum } : r
-        ));
-    };
-    const setStaffName = (key, name) => {
-        setField('involved_staff', staffRows.map((r) =>
-            staffKey(r) === key ? { ...r, name } : r
-        ));
-    };
-    const addStaffDept = (deptId) => {
-        if (!deptId || addedStaffDeptIds.has(deptId)) return;
-        setField('involved_staff', [...staffRows, { department_id: deptId, count: 0 }]);
-    };
-    const addStaffCustom = () => {
-        const name = (staffCustomName || '').trim();
-        if (!name) return;
-        // Уникальный ключ, который переживает сохранение/перезагрузку
-        const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-        setField('involved_staff', [...staffRows, { uid, name, count: 0 }]);
-        setStaffCustomName('');
-    };
-    const confirmRemoveStaff = () => {
-        if (!pendingStaffDelete) return;
-        setField('involved_staff', staffRows.filter((r) => staffKey(r) !== pendingStaffDelete));
-        setPendingStaffDelete(null);
-    };
-    const staffDisplayName = (key) => {
-        const row = staffRows.find((r) => staffKey(r) === key);
-        if (!row) return 'элемент';
-        return row.department_id
-            ? (deptNameById[row.department_id] || 'Без наименования')
-            : (row.name || 'Без наименования');
-    };
-    const totalStaff = staffRows.reduce((sum, r) => sum + (Number(r.count) || 0), 0);
 
     // ---------- Привлечённые технические средства других ведомств ----------
     const otherMeansRows = Array.isArray(formData.involved_other_means)
@@ -1087,7 +1028,7 @@ const CallDetail = () => {
     // ---------- ГДЗС (газодымозащитная служба) ----------
     const gdzsUnits = Array.isArray(formData.gdzs_units) ? formData.gdzs_units : [];
     const addGdzsUnit = () => {
-        setField('gdzs_units', [...gdzsUnits, { people: '', minutes: '' }]);
+        setField('gdzs_units', [...gdzsUnits, { subdivision: '', people: '', minutes: '' }]);
     };
     const setGdzsUnit = (idx, field, value) => {
         setField('gdzs_units', gdzsUnits.map((row, i) => (i === idx ? { ...row, [field]: value } : row)));
@@ -1178,9 +1119,69 @@ const CallDetail = () => {
                                 )}
                             </span>
                         )}
+                        <div
+                            className="inline-flex items-center gap-1.5 text-sm"
+                            title={
+                                !call.closed_at
+                                    ? 'Дата закрытия проставляется автоматически при первом закрытии вызова'
+                                    : canEditCloseDate
+                                        ? 'Дата закрытия вызова'
+                                        : 'Изменять дату закрытия может пользователь с правом «Дата закрытия вызова»'
+                            }
+                        >
+                            <span className="text-slate-500 whitespace-nowrap">Дата закрытия:</span>
+                            <Input
+                                id="closed_at"
+                                type="datetime-local"
+                                step="60"
+                                value={closedAtDraft}
+                                onChange={(e) => {
+                                    setClosedAtDraft(e.target.value);
+                                    setCloseDateError('');
+                                }}
+                                disabled={!canEditCloseDateValue || updateCloseDate.isPending}
+                                className="h-8 w-[190px] rounded-lg text-xs"
+                            />
+                            {canEditCloseDateValue && closedAtDirty && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={handleSaveCloseDate}
+                                    disabled={updateCloseDate.isPending}
+                                    className="h-8 rounded-lg px-2"
+                                    title="Сохранить дату закрытия"
+                                >
+                                    {updateCloseDate.isPending
+                                        ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        : <Save className="h-3.5 w-3.5" />}
+                                </Button>
+                            )}
+                        </div>
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
-                        {canDeleteCall && (
+                        {callStatus === 'deleted' && canRestoreCall && (
+                            <Button
+                                variant="outline"
+                                onClick={() => {
+                                    setFormError('');
+                                    restoreCall.mutate(call.id, {
+                                        onError: (err) =>
+                                            setFormError(
+                                                err?.response?.data?.error || 'Ошибка восстановления вызова'
+                                            ),
+                                    });
+                                }}
+                                disabled={restoreCall.isPending}
+                                className="rounded-lg border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 hover:text-amber-900"
+                                title="Восстановить вызов"
+                            >
+                                {restoreCall.isPending
+                                    ? <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                    : <RotateCcw className="h-4 w-4 mr-2" />}
+                                Восстановить
+                            </Button>
+                        )}
+                        {canDeleteCall && callStatus !== 'deleted' && (
                             <Button
                                 variant="outline"
                                 onClick={() => setDeleteConfirmOpen(true)}
@@ -1193,9 +1194,11 @@ const CallDetail = () => {
                         <Button variant="outline" onClick={() => setHistoryOpen(true)} className="rounded-lg border-slate-200 h-9 w-9 p-0 hover:bg-orange-50 hover:text-orange-600 hover:border-orange-200" title="История редактирования вызова">
                             <History className="h-4 w-4" />
                         </Button>
-                        <Button variant="outline" onClick={() => setAccessOpen(true)} className="rounded-lg border-slate-200 hover:bg-orange-50 hover:text-orange-600 hover:border-orange-200" title="Настроить доступ к вызову">
-                            <Shield className="h-4 w-4 mr-2" /> Доступ
-                        </Button>
+                        {callStatus !== 'deleted' && (
+                            <Button variant="outline" onClick={() => setAccessOpen(true)} className="rounded-lg border-slate-200 hover:bg-orange-50 hover:text-orange-600 hover:border-orange-200" title="Настроить доступ к вызову">
+                                <Shield className="h-4 w-4 mr-2" /> Доступ
+                            </Button>
+                        )}
                         {canChangeStatus && transitions.map((t) => {
                             const colorCls = t.value === 'closed'
                                 ? 'bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white hover:text-white border-transparent'
@@ -1214,6 +1217,22 @@ const CallDetail = () => {
                         )}
                     </div>
                 </div>
+                {callStatus === 'deleted' && (
+                    <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 px-3 py-2 text-sm">
+                        <span className="font-medium">Вызов удалён.</span>{' '}
+                        <span className="break-words">
+                            Такой вызов не учитывается в списках, мониторинге, журналах и отчётах.
+                            {canRestoreCall
+                                ? ' Нажмите «Восстановить», чтобы вернуть его в работу.'
+                                : ' Восстановить его может пользователь с правом «Восстановление удалённых вызовов».'}
+                        </span>
+                    </div>
+                )}
+                {closeDateError && (
+                    <div className="mt-2 rounded-lg border border-red-200 bg-red-50 text-red-700 px-3 py-2 text-sm">
+                        {closeDateError}
+                    </div>
+                )}
                 {formError && (
                     <div className="mt-2 rounded-lg border border-red-200 bg-red-50 text-red-700 px-3 py-2 text-sm flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="font-medium">Не удалось сохранить:</span>
@@ -1229,9 +1248,15 @@ const CallDetail = () => {
                     <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                         <h2 className="text-base font-semibold text-slate-700 mb-3">Привлекаемая техника МЧС</h2>
                         {canEdit && (
-                            <SearchableSelect groups={unitOptionGroups} value="" onChange={handleAddUnit} placeholder="Добавить технику..." emptyText="Нет доступной техники" renderOption={(o) => (
-                                <div className="flex flex-col min-w-0"><span className="text-sm truncate">{o.label}</span>{o.extra && <span className="text-[11px] text-slate-400 truncate">{o.extra}</span>}</div>
-                            )} />
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={openAddUnitDialog}
+                                className="rounded-lg mb-3"
+                            >
+                                <Plus className="h-4 w-4 mr-1.5" />
+                                Добавить технику
+                            </Button>
                         )}
                         {!canEdit && !attachedUnits.length && <p className="text-sm text-slate-400">Техника не привлекалась</p>}
                         {attachedUnits.map((u) => (
@@ -1374,7 +1399,6 @@ const CallDetail = () => {
                                     )}
                                 </div>
                             </div>
-                            <DateTimeField id="incident_at" label="Дата и время возникновения события" value={formData.incident_at} onChange={(v) => setField('incident_at', v)} disabled={!canEdit} onFocusSetNow={() => setFieldNow('incident_at')} />
                             <DateTimeField id="message_received_at" label="Время получения сообщения" value={formData.message_received_at} onChange={(v) => setField('message_received_at', v)} disabled={!canEdit} onFocusSetNow={() => setFieldNow('message_received_at')} />
                             <div className="space-y-2">
                                 <Label>Муниципальный / городской округ</Label>
@@ -1416,87 +1440,6 @@ const CallDetail = () => {
                             <Textarea id="description" rows={4} placeholder="Описание вызова..." value={formData.description} onChange={(e) => setField('description', e.target.value)} disabled={!canEdit} className="rounded-lg" />
                         </div>
                     </div>
-{/* Привлекаемый личный состав */}
-                    <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
-                        <h2 className="text-base font-semibold text-slate-700 mb-3">Привлекаемый личный состав</h2>
-                        <div className="space-y-2">
-                            {staffRows.length === 0 && !canEdit && (
-                                <p className="text-sm text-slate-400">Личный состав не привлекался</p>
-                            )}
-                            {staffRows.map((row) => (
-                                <div key={staffKey(row)} className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2">
-                                    {row.department_id ? (
-                                        <div className="flex-1 min-w-0">
-                                            <span className="text-sm text-slate-700 truncate block">
-                                                {deptNameById[row.department_id] || 'Без наименования'}
-                                            </span>
-                                        </div>
-                                    ) : (
-                                        <Input
-                                            value={row.name || ''}
-                                            disabled={!canEdit}
-                                            onChange={(e) => setStaffName(staffKey(row), e.target.value)}
-                                            placeholder="Наименование..."
-                                            className="flex-1 min-w-0 rounded-lg"
-                                        />
-                                    )}
-                                    <div className="flex items-center gap-2 shrink-0">
-                                        <Label className="text-xs text-slate-500 whitespace-nowrap">л/с, чел.</Label>
-                                        <Input
-                                            type="number"
-                                            min="0"
-                                            value={row.count ?? 0}
-                                            disabled={!canEdit}
-                                            onChange={(e) => setStaffCount(staffKey(row), e.target.value)}
-                                            className="w-24 rounded-lg"
-                                        />
-                                        {canEdit && (
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => setPendingStaffDelete(staffKey(row))}
-                                                className="h-7 w-7 p-0 text-red-500 hover:text-red-700"
-                                                title="Удалить"
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
-                                        )}
-                                    </div>
-                                </div>
-                            ))}
-                            {canEdit && (
-                                <div className="flex items-center gap-2">
-                                    <Input
-                                        value={staffCustomName}
-                                        onChange={(e) => setStaffCustomName(e.target.value)}
-                                        onKeyDown={(e) => { if (e.key === 'Enter') addStaffCustom(); }}
-                                        placeholder="Произвольное наименование..."
-                                        className="flex-1 rounded-lg"
-                                    />
-                                    <Button type="button" onClick={addStaffCustom} disabled={!staffCustomName.trim()} className="rounded-lg" title="Добавить поле с произвольным названием">
-                                        <Plus className="h-4 w-4 mr-1" /> Добавить
-                                    </Button>
-                                </div>
-                            )}
-                            {canEdit && staffAddableDepts.length > 0 && (
-                                <SearchableSelect
-                                    options={staffAddableDepts.map((d) => ({ value: d.id, label: d.name, search: `${d.name} ${d.full_name || ''}`.toLowerCase() }))}
-                                    value=""
-                                    onChange={addStaffDept}
-                                    placeholder="Добавить подразделение..."
-                                    emptyText="Нет доступных подразделений"
-                                />
-                            )}
-                            {canEdit && staffAddableDepts.length === 0 && staffRows.length > 0 && (
-                                <p className="text-xs text-slate-400">Нет доступных для добавления подразделений</p>
-                            )}
-                            <div className="flex items-center justify-between rounded-lg bg-orange-50 border border-orange-200 px-3 py-2 mt-1">
-                                <span className="text-sm font-medium text-slate-700">Общее количество привлеченного л/с</span>
-                                <span className="text-base font-bold text-orange-700">{totalStaff} чел.</span>
-                            </div>
-                        </div>
-                    </div>
-
                     {/* Привлечённые технические средства других ведомств */}
                     <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                         <h2 className="text-base font-semibold text-slate-700 mb-3">Привлечённые технические средства других ведомств</h2>
@@ -1628,11 +1571,19 @@ const CallDetail = () => {
                                         <p className="text-sm text-slate-400">Звенья не указаны</p>
                                     )}
                                     {gdzsUnits.map((row, idx) => (
-                                        <div key={idx} className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2">
+                                        <div key={idx} className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3 rounded-lg border border-slate-200 bg-white p-2">
                                             <span className="shrink-0 rounded-md bg-slate-100 px-2 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
                                                 Звено {idx + 1}
                                             </span>
-                                            <div className="flex-1 min-w-0 flex items-center gap-2">
+                                            <Input
+                                                value={row.subdivision || ''}
+                                                disabled={!canEdit}
+                                                onChange={(e) => setGdzsUnit(idx, 'subdivision', e.target.value)}
+                                                placeholder="Подразделение"
+                                                title="Подразделение"
+                                                className="flex-1 min-w-[150px] rounded-lg"
+                                            />
+                                            <div className="flex-1 min-w-[120px] flex items-center gap-2">
                                                 <Input
                                                     type="number"
                                                     min="0"
@@ -1694,17 +1645,13 @@ const CallDetail = () => {
                     {isFire && (
                         <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                             <h2 className="text-base font-semibold text-slate-700 mb-3">Оперативно-тактическая обстановка и объекты пожара</h2>
-                            <div className="grid gap-3 sm:grid-cols-3">
+                            <div className="grid gap-3 sm:grid-cols-2">
                                 <div className="space-y-2">
                                     <Label htmlFor="rank">Ранг вызова</Label>
                                     <NativeSelect value={formData.rank} onChange={(e) => setField('rank', e.target.value)} disabled={!canEdit} className="w-full">
                                         <NativeSelectOption value="">Не указан</NativeSelectOption>
                                         {CALL_RANKS.map((r) => <NativeSelectOption key={r} value={r}>{r}</NativeSelectOption>)}
                                     </NativeSelect>
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="fire_area">Площадь пожара, м²</Label>
-                                    <Input id="fire_area" type="number" min="0" value={formData.fire_area === '' || formData.fire_area === null ? '' : formData.fire_area} disabled={!canEdit} onChange={(e) => setField('fire_area', e.target.value)} className="rounded-lg" />
                                 </div>
                                 <DateTimeField id="first_barrel_at" label="Подача 1-го ствола" value={formData.first_barrel_at} onChange={(v) => setField('first_barrel_at', v)} disabled={!canEdit} onFocusSetNow={() => setFieldNow('first_barrel_at')} />
                             </div>
@@ -1979,27 +1926,6 @@ const CallDetail = () => {
                 </AlertDialogContent>
             </AlertDialog>
 
-            {/* Подтверждение удаления элемента из личного состава */}
-            <AlertDialog open={!!pendingStaffDelete} onOpenChange={(o) => { if (!o) setPendingStaffDelete(null); }}>
-                <AlertDialogContent className="rounded-2xl">
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>Удаление из личного состава</AlertDialogTitle>
-                        <AlertDialogDescription>
-                            Вы уверены, что хотите удалить «{pendingStaffDelete ? staffDisplayName(pendingStaffDelete) : ''}» из привлекаемого личного состава? Это действие нельзя отменить.
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel className="rounded-lg">Отмена</AlertDialogCancel>
-                        <AlertDialogAction
-                            onClick={confirmRemoveStaff}
-                            className="bg-red-600 hover:bg-red-700 rounded-lg"
-                        >
-                            Удалить
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
-
             {/* Подтверждение удаления руководителя тушения пожара */}
             <AlertDialog open={leaderToDelete != null} onOpenChange={(o) => { if (!o) setLeaderToDelete(null); }}>
                 <AlertDialogContent className="rounded-2xl">
@@ -2073,9 +1999,11 @@ const CallDetail = () => {
                     <AlertDialogHeader>
                         <AlertDialogTitle>Удаление вызова</AlertDialogTitle>
                         <AlertDialogDescription>
-                            Удалить вызов {call.type || ''} {call.call_code || ''}? Действие необратимо: будут
-                            удалены карточка, привязанная техника, события и история. Сообщение об удалении
-                            будет отправлено в общий чат.
+                            Удалить вызов {call.type || ''} {call.call_code || ''}? Вызов будет переведён в
+                            статус «Удалён» и перестанет учитываться в списках, мониторинге, журналах и
+                            отчётах. Привязанная техника будет отвязана от вызова. Восстановить вызов сможет
+                            пользователь с правом «Восстановление удалённых». Сообщение об удалении будет
+                            отправлено в общий чат.
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
@@ -2249,6 +2177,22 @@ const CallDetail = () => {
                     </AlertDialogContent>
                 )}
             </AlertDialog>
+
+            {/* Диалог добавления привлекаемой техники */}
+            <AddUnitDialog
+                open={addUnitOpen}
+                onOpenChange={(o) => {
+                    setAddUnitOpen(o);
+                    if (!o) setUnitAddError(null);
+                }}
+                units={availableUnits}
+                attachedIds={attachedIds}
+                onAdd={handleAddUnit}
+                pending={setUnits.isPending}
+                loading={unitsQuery.isLoading}
+                refreshing={unitsQuery.isFetching}
+                error={unitAddError}
+            />
 
             {/* Подтверждение удаления техники */}
             <AlertDialog open={!!unitToRemove} onOpenChange={(o) => { if (!o) setUnitToRemove(null); }}>
