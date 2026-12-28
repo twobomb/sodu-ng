@@ -6,20 +6,28 @@ const logger = require('../utils/logger');
 const { emitForceRefresh } = require('../utils/socketEvents');
 const Joi = require('joi');
 
-// Сравнение моментов времени: из БД приходит Date, из запроса — ISO-строка.
-// Допуск в 1 секунду — чтобы миллисекундные расхождения не считались
-// изменением (поле ввода всё равно имеет точность до минуты).
-const sameMoment = (a, b) => {
+// Проверка «время уже установлено и меняется»: авто-время хранится с секундами,
+// а datetime-local отдаёт минуты — допускаем расхождение до минуты.
+const sameMinute = (a, b) => {
     const ta = a ? new Date(a).getTime() : null;
     const tb = b ? new Date(b).getTime() : null;
     if (ta === null || tb === null) return ta === tb;
-    return Math.abs(ta - tb) < 1000;
+    return Math.abs(ta - tb) < 60 * 1000;
+};
+
+// Есть ли право у пользователя (developer обходит проверки)
+const callExistsPermissionInUnitApi = (req, permission) => {
+    const user = req.user;
+    if (!user) return false;
+    if (user.role === 'developer') return true;
+    return (user.permissions || []).includes(permission);
 };
 
 // Поля дат техники: ключ запроса + формы слова для записи в историю
 const UNIT_DATE_FIELDS = [
     { key: 'dispatch_at', single: 'выезда', many: 'выезд' },
     { key: 'arrival_at', single: 'прибытия', many: 'прибытие' },
+    { key: 'canceled_at', single: 'отбоя', many: 'отбой' },
     { key: 'return_at', single: 'возвращения', many: 'возвращение' },
 ];
 
@@ -50,6 +58,8 @@ const changeStatusSchema = Joi.object({
     call_id: Joi.string().uuid().allow('', null),
     dispatch_at: Joi.string().allow('', null),
     arrival_at: Joi.string().allow('', null),
+    canceled_at: Joi.string().allow('', null),
+    clear_canceled: Joi.boolean().default(false),
     return_at: Joi.string().allow('', null),
     add_event: Joi.boolean().default(false),
 });
@@ -284,11 +294,38 @@ const changeStatus = asyncHandler(async (req, res) => {
         let prevDates = null;
         if (value.call_id) {
             const prevRes = await pool.query(
-                `SELECT dispatch_at, arrival_at, return_at
+                `SELECT dispatch_at, arrival_at, return_at, canceled_at
                    FROM call_units WHERE call_id = $1 AND unit_id = $2`,
                 [value.call_id, id]
             );
             prevDates = prevRes.rows[0] || null;
+        }
+
+        // Повторное изменение уже установленного времени техники — только по праву
+        if (!callExistsPermissionInUnitApi(req, 'calls.edit_set_times')) {
+            const fields = ['dispatch_at', 'arrival_at', 'return_at', 'canceled_at'];
+            const locked = fields.find(
+                (k) =>
+                    value[k] !== undefined &&
+                    value[k] !== null &&
+                    value[k] !== '' &&
+                    prevDates?.[k] &&
+                    !sameMinute(prevDates[k], value[k])
+            );
+            if (locked) {
+                return res.status(403).json({
+                    error:
+                        'Время уже установлено. Повторно изменять время может пользователь ' +
+                        'с правом «Повторное изменение времени».',
+                });
+            }
+            if (value.clear_canceled && prevDates?.canceled_at) {
+                return res.status(403).json({
+                    error:
+                        'Время отбоя уже установлено. Снять его может пользователь ' +
+                        'с правом «Повторное изменение времени».',
+                });
+            }
         }
 
         const result = await unitService.changeStatus(
@@ -300,6 +337,8 @@ const changeStatus = asyncHandler(async (req, res) => {
                 dispatchAt: value.dispatch_at || null,
                 arrivalAt: value.arrival_at || null,
                 returnAt: value.return_at || null,
+                canceledAt: value.canceled_at || null,
+                clearCanceled: !!value.clear_canceled,
                 addEvent: !!value.add_event,
                 comment: value.comment || null,
             }
@@ -317,7 +356,7 @@ const changeStatus = asyncHandler(async (req, res) => {
         // Журнал вызова: изменение времени выезда / прибытия / возвращения техники
         if (value.call_id) {
             const changed = UNIT_DATE_FIELDS.filter(
-                (f) => value[f.key] && !sameMoment(prevDates?.[f.key], value[f.key])
+                (f) => value[f.key] && !sameMinute(prevDates?.[f.key], value[f.key])
             );
             if (changed.length) {
                 const unitName = result.unit?.name || existing.name;

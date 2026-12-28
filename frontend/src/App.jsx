@@ -24,6 +24,7 @@ import GarrisonsList from './pages/garrisons/GarrisonsList.jsx';
 import FireCategoriesList from './pages/dictionaries/FireCategoriesList.jsx';
 import FireCausesList from './pages/dictionaries/FireCausesList.jsx';
 import FireNonaccountList from './pages/dictionaries/FireNonaccountList.jsx';
+import FireExtinguishingMeansList from './pages/dictionaries/FireExtinguishingMeansList.jsx';
 import SettingsPage from './pages/settings/SettingsPage';
 
 import PermissionRoute from './components/PermissionRoute';
@@ -36,6 +37,7 @@ import LineNotesPage from './pages/reports/LineNotesPage';
 import CallJournalPage from './pages/reports/CallJournalPage';
 import DailyStatementPage from './pages/reports/DailyStatementPage';
 import CallSamplePage from './pages/reports/CallSamplePage';
+import RtpReportPage from './pages/reports/RtpReportPage';
 import { Toaster } from '@/components/ui/sonner';
 
 // Глобальные умолчания запросов.
@@ -227,6 +229,14 @@ const router = createBrowserRouter([
                 ),
             },
             {
+                path: 'dictionaries/fire-extinguishing-means',
+                element: (
+                    <PermissionRoute permission="calls.view">
+                        <FireExtinguishingMeansList />
+                    </PermissionRoute>
+                ),
+            },
+            {
                 path: 'users',
                 element: (
                     <PermissionRoute permission="users.view">
@@ -283,6 +293,14 @@ const router = createBrowserRouter([
                 element: (
                     <PermissionRoute permission="daily_statement.export">
                         <DailyStatementPage />
+                    </PermissionRoute>
+                ),
+            },
+            {
+                path: 'reports/rtp-report',
+                element: (
+                    <PermissionRoute permission="rtp_report.view">
+                        <RtpReportPage />
                     </PermissionRoute>
                 ),
             },

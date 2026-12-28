@@ -41,11 +41,8 @@ const updateCallSchema = Joi.object({
     type: Joi.string().valid(...CALL_TYPES).allow('', null),
     rank: Joi.string().valid(...CALL_RANKS).allow('', null),
     message_received_at: datetimeField,
-    municipality_id: Joi.string().uuid().allow('', null),
     address: Joi.string().max(500).allow('', null),
     object_name: Joi.string().trim().max(300).allow('', null),
-    dispatch_at: datetimeField,
-    arrival_at: datetimeField,
     localization_at: datetimeField,
     open_fire_eliminated_at: datetimeField,
     fire_eliminated_at: datetimeField,
@@ -73,13 +70,6 @@ const updateCallSchema = Joi.object({
         .items(Joi.object({ mark: Joi.string().allow('', null) }))
         .default([]),
     dtp_work_description: Joi.string().allow('', null),
-    involved_other_means: Joi.array()
-        .items(Joi.object({
-            uid: Joi.string().max(64).allow('', null),
-            name: Joi.string().max(500).allow('', null),
-            count: intField.default(0),
-        }))
-        .default([]),
     fire_leaders: Joi.array()
         .items(fireLeader)
         .default([]),
@@ -159,6 +149,32 @@ const canEditCall = (req, call) => {
         return callExistsPermission(req, 'calls.update_closed');
     }
     return callExistsPermission(req, 'calls.update');
+};
+
+// Время вызова, повторное изменение которого требует отдельного права
+const CALL_TIME_FIELDS = [
+    'message_received_at',
+    'localization_at',
+    'open_fire_eliminated_at',
+    'fire_eliminated_at',
+    'first_barrel_at',
+];
+
+// Сравнение моментов времени с допуском 1 секунда (поле ввода — до минуты)
+const sameMoment = (a, b) => {
+    const ta = a ? new Date(a).getTime() : null;
+    const tb = b ? new Date(b).getTime() : null;
+    if (ta === null || tb === null) return ta === tb;
+    return Math.abs(ta - tb) < 1000;
+};
+
+// Для проверки «время уже установлено и меняется»: авто-время хранится с секундами,
+// а поле datetime-local отдаёт минуты — сравниваем с допуском в минуту.
+const sameMinute = (a, b) => {
+    const ta = a ? new Date(a).getTime() : null;
+    const tb = b ? new Date(b).getTime() : null;
+    if (ta === null || tb === null) return ta === tb;
+    return Math.abs(ta - tb) < 60 * 1000;
 };
 
 // Проверить доступ пользователя к каждой единице техники
@@ -341,7 +357,7 @@ const createCall = asyncHandler(async (req, res) => {
 // ============================================================
 const updateCall = asyncHandler(async (req, res) => {
     const { id } = req.params;
-    const { error, value } = updateCallSchema.validate(req.body);
+    const { error, value } = updateCallSchema.validate(req.body, { stripUnknown: true });
     if (error) {
         return res.status(400).json({ error: error.details[0].message });
     }
@@ -356,6 +372,25 @@ const updateCall = asyncHandler(async (req, res) => {
                     ? 'Вызов закрыт. Редактировать могут только пользователи с правом правки закрытых вызовов.'
                     : 'Недостаточно прав для редактирования вызова',
             });
+        }
+
+        // Повторное изменение уже установленного времени — только по праву
+        if (!callExistsPermission(req, 'calls.edit_set_times')) {
+            const lockedField = CALL_TIME_FIELDS.find(
+                (k) =>
+                    value[k] !== undefined &&
+                    value[k] !== null &&
+                    value[k] !== '' &&
+                    call[k] &&
+                    !sameMinute(call[k], value[k])
+            );
+            if (lockedField) {
+                return res.status(403).json({
+                    error:
+                        'Время уже установлено. Повторно изменять время может пользователь ' +
+                        'с правом «Повторное изменение времени».',
+                });
+            }
         }
 
         const updated = await callService.updateCall(id, value);
@@ -400,6 +435,13 @@ const setCallStatus = asyncHandler(async (req, res) => {
 
         if (!callExistsPermission(req, 'calls.update_status')) {
             return res.status(403).json({ error: 'Недостаточно прав для смены статуса' });
+        }
+
+        // Закрытие вызова — отдельное право (по умолчанию только у администратора)
+        if (value.status === 'closed' && !callExistsPermission(req, 'calls.close')) {
+            return res.status(403).json({
+                error: 'Недостаточно прав для закрытия вызова (право «Закрытие вызова»)',
+            });
         }
 
         if (call.status === 'deleted') {
@@ -478,6 +520,14 @@ const setCallUnits = asyncHandler(async (req, res) => {
         // других подразделений не должна блокировать добавление своей.
         const currentUnitIds = (call.units || []).map((u) => u.unit_id);
         const addedIds = uniqueIds.filter((uid) => !currentUnitIds.includes(uid));
+        // Удаление техники из вызова — отдельное право (calls.remove_units).
+        // Без него набор привлекаемой техники можно только пополнять.
+        const removedIds = currentUnitIds.filter((uid) => !uniqueIds.includes(uid));
+        if (removedIds.length && !callExistsPermission(req, 'calls.remove_units')) {
+            return res.status(403).json({
+                error: 'Недостаточно прав для удаления техники из вызова',
+            });
+        }
         await assertUnitAccess(req.user, addedIds);
 
         await callService.setCallUnits(id, uniqueIds);
@@ -485,7 +535,6 @@ const setCallUnits = asyncHandler(async (req, res) => {
 
         // История: добавление и удаление техники — отдельными записями,
         // с краткими названиями единиц техники.
-        const removedIds = currentUnitIds.filter((uid) => !uniqueIds.includes(uid));
         if (addedIds.length || removedIds.length) {
             const nameRes = await pool.query(
                 'SELECT id, name FROM units WHERE id = ANY($1)',

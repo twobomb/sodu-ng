@@ -188,7 +188,16 @@ const eventTextForStatus = (statusName, unitName) => {
 // СМЕНА СТАТУСА (+ привязка к вызову, даты, событие в ход событий)
 // ============================================================
 const changeStatus = async (unitId, statusId, actorId, opts = {}) => {
-    const { callId = null, dispatchAt = null, arrivalAt = null, returnAt = null, addEvent = false, comment = null } = opts;
+    const {
+        callId = null,
+        dispatchAt = null,
+        arrivalAt = null,
+        returnAt = null,
+        canceledAt = null,
+        clearCanceled = false,
+        addEvent = false,
+        comment = null,
+    } = opts;
     const client = await pool.connect();
 
     try {
@@ -206,7 +215,7 @@ const changeStatus = async (unitId, statusId, actorId, opts = {}) => {
         const statusChanged = current.status_id !== statusId;
 
         // Если ничего не меняется — ничего не пишем
-        if (!statusChanged && !callId && !dispatchAt && !arrivalAt && !addEvent) {
+        if (!statusChanged && !callId && !dispatchAt && !arrivalAt && !canceledAt && !clearCanceled && !addEvent) {
             await client.query('COMMIT');
             return { ok: true, unit: await getUnitById(unitId), noChange: true };
         }
@@ -229,15 +238,29 @@ const changeStatus = async (unitId, statusId, actorId, opts = {}) => {
         let historyCall = null;
         if (newCallId) {
             const cRes = await client.query(
-                `SELECT call_code, color FROM calls WHERE id = $1`,
+                `SELECT call_code, color, status FROM calls WHERE id = $1`,
                 [newCallId]
             );
             if (cRes.rows.length) {
                 historyCall = {
                     call_code: cRes.rows[0].call_code,
                     call_color: cRes.rows[0].color,
+                    status: cRes.rows[0].status,
                 };
             }
+        }
+
+        // Автоматическое «Время отбоя»: статус «Отбой» выставляется по открытому
+        // вызову, к которому привязывается техника.
+        let autoCanceledAt = null;
+        if (
+            statusChanged &&
+            s.name === 'Отбой' &&
+            callId &&
+            historyCall &&
+            historyCall.status === 'processing'
+        ) {
+            autoCanceledAt = new Date();
         }
 
         await client.query(
@@ -262,16 +285,28 @@ const changeStatus = async (unitId, statusId, actorId, opts = {}) => {
             );
         }
 
-        // Даты выезда/прибытия в call_units — при передаче callId (независимо от статуса)
+        // Даты выезда/прибытия/отбоя в call_units — при передаче callId (независимо от статуса)
         if (callId) {
             await client.query(
-                `INSERT INTO call_units (call_id, unit_id, dispatch_at, arrival_at, return_at)
-                 VALUES ($1, $2, $3, $4, $5)
+                `INSERT INTO call_units (call_id, unit_id, dispatch_at, arrival_at, return_at, canceled_at)
+                 VALUES ($1, $2, $3, $4, $5, $6)
                  ON CONFLICT (call_id, unit_id) DO UPDATE SET
                    dispatch_at = COALESCE(EXCLUDED.dispatch_at, call_units.dispatch_at),
                    arrival_at = COALESCE(EXCLUDED.arrival_at, call_units.arrival_at),
-                   return_at = COALESCE(EXCLUDED.return_at, call_units.return_at)`,
-                [callId, unitId, dispatchAt || null, arrivalAt || null, returnAt || null]
+                   return_at = COALESCE(EXCLUDED.return_at, call_units.return_at),
+                   canceled_at = CASE
+                       WHEN $7 THEN NULL
+                       ELSE COALESCE(EXCLUDED.canceled_at, call_units.canceled_at)
+                   END`,
+                [
+                    callId,
+                    unitId,
+                    dispatchAt || null,
+                    arrivalAt || null,
+                    returnAt || null,
+                    canceledAt || autoCanceledAt || null,
+                    !!clearCanceled,
+                ]
             );
 
             // Событие в «ход событий» — только при реальной смене на выездной статус
@@ -379,7 +414,7 @@ const getAvailableCalls = async (userId, canViewAll) => {
                 d.name AS department_name, m.name AS municipality_name
          FROM calls c
          LEFT JOIN departments d ON c.department_id = d.id
-         LEFT JOIN municipalities m ON c.municipality_id = m.id
+         LEFT JOIN municipalities m ON d.municipality_id = m.id
          WHERE ${where}
          ORDER BY c.created_at DESC`,
         params

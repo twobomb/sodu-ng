@@ -10,9 +10,8 @@ const { buildSampleWhere } = require('./callQueryBuilder');
 const SELECT_CALL_BASE = `
   c.id, c.status, c.type, c.rank,
   c.message_received_at,
-  c.department_id, c.municipality_id, c.address,
+  c.department_id, d.municipality_id, c.address,
   c.object_name,
-  c.dispatch_at, c.arrival_at,
   c.localization_at, c.open_fire_eliminated_at, c.fire_eliminated_at, c.first_barrel_at,
   c.closed_at, c.description, c.created_by, c.created_at, c.updated_at,
   c.area_type,
@@ -23,7 +22,6 @@ const SELECT_CALL_BASE = `
   c.victims_rescued_total, c.victims_rescued_children, c.victims_rescued_data,
   c.victims_evacuated_total, c.victims_evacuated_children,
   c.dtp_circumstances, c.dtp_vehicle_marks, c.dtp_work_description,
-  c.involved_other_means,
   c.fire_leaders,
   c.fire_extinguishing_means,
   c.gdzs_used, c.gdzs_units,
@@ -41,7 +39,7 @@ const FROM_CALL_BASE = `
   FROM calls c
   LEFT JOIN users u ON c.created_by = u.id
   LEFT JOIN departments d ON c.department_id = d.id
-  LEFT JOIN municipalities m ON c.municipality_id = m.id
+  LEFT JOIN municipalities m ON d.municipality_id = m.id
   LEFT JOIN fire_categories fc ON c.fire_category_id = fc.id
   LEFT JOIN fire_causes fca ON c.fire_cause_id = fca.id
   LEFT JOIN fire_nonaccount_reasons fna ON c.not_accounted_reason_id = fna.id
@@ -60,7 +58,7 @@ const getUserDepartmentIds = async (userId) => {
 
 const getCallUnits = async (callId) => {
     const res = await pool.query(
-        `SELECT cu.unit_id, cu.dispatch_at, cu.arrival_at, cu.return_at, u.name AS unit_name, u.plate_number, u.department_id,
+        `SELECT cu.unit_id, cu.dispatch_at, cu.arrival_at, cu.canceled_at, cu.return_at, u.name AS unit_name, u.plate_number, u.department_id,
                      u.status_id, u.call_id,
                      d.name AS department_name, t.short_name AS type_short_name,
                      st.name AS unit_status_name, st.color AS unit_status_color, st.group_kind AS unit_status_group_kind
@@ -167,7 +165,7 @@ const getCalls = async (filters = {}, opts = {}) => {
         params.push(filters.type);
     }
     if (filters.municipality && filters.municipality !== 'all') {
-        conds.push(`c.municipality_id = $${i++}`);
+        conds.push(`d.municipality_id = $${i++}`);
         params.push(filters.municipality);
     }
     if (filters.search) {
@@ -308,32 +306,18 @@ const getCallById = async (id) => {
 const createCall = async (userId, canViewAll) => {
     const id = uuidv4();
     let departmentId = null;
-    let municipalityId = null;
     let deps = [];
 
     if (!canViewAll) {
         deps = await getUserDepartmentIds(userId);
-        if (deps.length) {
-            const dres = await pool.query(
-                `SELECT id, municipality_id FROM departments WHERE id = ANY($1)`,
-                [deps]
-            );
-            const rows = dres.rows;
-            // Уникальные округа, привязанные к доступным подразделениям
-            const munis = [...new Set(rows.map((r) => r.municipality_id).filter(Boolean))];
-            // Если доступ ровно к одному округу — ставим его; если к нескольким/ни одному — пусто
-            if (munis.length === 1) {
-                municipalityId = munis[0];
-                const deptRow = rows.find((r) => r.municipality_id === munis[0]);
-                departmentId = deptRow ? deptRow.id : deps[0];
-            }
-        }
+        // Если доступ есть — подставляем первое доступное подразделение
+        if (deps.length) departmentId = deps[0];
     }
 
     await pool.query(
-        `INSERT INTO calls (id, status, type, department_id, municipality_id, created_by)
-         VALUES ($1, 'processing', 'Пожар', $2, $3, $4)`,
-        [id, departmentId, municipalityId, userId]
+        `INSERT INTO calls (id, status, type, department_id, created_by, message_received_at)
+         VALUES ($1, 'processing', 'Пожар', $2, $3, NOW())`,
+        [id, departmentId, userId]
     );
 
     // По умолчанию привязываем подразделения, к которым есть доступ у создателя.
@@ -370,11 +354,8 @@ const UPDATE_COLUMNS = [
     'rank',
     'message_received_at',
     'department_id',
-    'municipality_id',
     'address',
     'object_name',
-    'dispatch_at',
-    'arrival_at',
     'localization_at',
     'open_fire_eliminated_at',
     'fire_eliminated_at',
@@ -399,7 +380,6 @@ const UPDATE_COLUMNS = [
     'dtp_circumstances',
     'dtp_vehicle_marks',
     'dtp_work_description',
-    'involved_other_means',
     'fire_leaders',
     'fire_extinguishing_means',
     'gdzs_used',
@@ -420,7 +400,6 @@ const updateCall = async (id, data) => {
             if (
                 col.endsWith('_data') ||
                 col === 'dtp_vehicle_marks' ||
-                col === 'involved_other_means' ||
                 col === 'fire_leaders' ||
                 col === 'fire_extinguishing_means' ||
                 col === 'gdzs_units' ||
@@ -516,8 +495,10 @@ const setCallUnits = async (callId, unitIds) => {
 
         for (const unitId of nextIds) {
             await client.query(
-                `INSERT INTO call_units (call_id, unit_id)
-                 VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+                `INSERT INTO call_units (call_id, unit_id, dispatch_at)
+                 VALUES ($1, $2, NOW())
+                 ON CONFLICT (call_id, unit_id) DO UPDATE
+                 SET dispatch_at = COALESCE(call_units.dispatch_at, NOW())`,
                 [callId, unitId]
             );
         }

@@ -78,6 +78,31 @@ const loadUnitTypeCounts = async (callIds) => {
     return byCall;
 };
 
+// Подразделения привлечённой техники по вызову: [название] без повторов,
+// в порядке номеров (18 ПСЧ, 2 ПСЧ и т.д. — числовое сравнение).
+const loadUnitDepartments = async (callIds) => {
+    if (!callIds.length) return {};
+    const res = await pool.query(
+        `SELECT DISTINCT cu.call_id, d.name
+         FROM call_units cu
+         JOIN units u ON cu.unit_id = u.id
+         JOIN departments d ON u.department_id = d.id
+         WHERE cu.call_id = ANY($1::uuid[])`,
+        [callIds]
+    );
+    const byCall = {};
+    for (const r of res.rows) {
+        const name = String(r.name || '').trim();
+        if (!name) continue;
+        if (!byCall[r.call_id]) byCall[r.call_id] = [];
+        byCall[r.call_id].push(name);
+    }
+    for (const key of Object.keys(byCall)) {
+        byCall[key].sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
+    }
+    return byCall;
+};
+
 // Средства пожаротушения: [{name, qty, text}] → список строк
 const formatMeansLines = (means) => {
     const rows = Array.isArray(means) ? means : [];
@@ -172,18 +197,24 @@ const exportStatement = async ({ date, dolzhnost = '', zvanie = '', fio = '' }) 
     const calls = await loadCalls(startUtc, endUtc);
     const callIds = calls.map((c) => c.id);
     const unitsByCall = await loadUnitTypeCounts(callIds);
+    const departmentsByCall = await loadUnitDepartments(callIds);
 
     const groups = buildGroups(calls).map((g) => ({
         title: g.title,
         calls: g.calls.map((c, i) => {
             const local = toLocal(c.message_received_at);
-            const addr = c.address || '';
-            const obj = String(c.object_name || '').trim();
+            // Колонка D: место/адрес, объект, а в конце — подразделения
+            // привлечённой техники (каждое с новой строки, без повторов).
+            const addrObLines = [
+                String(c.address || '').trim(),
+                String(c.object_name || '').trim(),
+                ...(departmentsByCall[c.id] || []),
+            ].filter(Boolean);
             return {
                 number: i + 1,
                 date: fmtDate(local),
                 time: fmtTime(local),
-                addr_ob: obj ? `${addr}\n${obj}` : addr,
+                addr_ob: addrObLines.join('\n'),
                 description: c.description || '',
                 forces: formatForces(
                     c.fire_extinguishing_means,

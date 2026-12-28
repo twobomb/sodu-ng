@@ -37,8 +37,9 @@ import {
     useExportLineNotes,
     useExportLineNotesTpsg,
 } from '../../hooks/useLineNotes';
+import { getLineNoteDepartmentUnits } from '../../api/lineNotes';
 import { usePermissions } from '../../hooks/usePermissions';
-import { Loader2, Save, FileText, Truck, CheckCircle2, RotateCcw, Search, Building2, Copy, Download } from 'lucide-react';
+import { Loader2, Save, FileText, Truck, CheckCircle2, RotateCcw, Search, Building2, Copy, Download, RefreshCw, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 
 // Введённые в диалоге выгрузки строевой ТПСГ должности/ФИО запоминаются
@@ -122,10 +123,13 @@ const GUARD_FIELDS = [
     ['dispatcher', 'Диспетчер (Радиотелефонист)'],
     ['driver', 'Водитель'],
     ['fireman', 'Пожарный'],
-    ['gas_protection', 'Газодымозащитник'],
     ['cynologist', 'Кинолог'],
     ['medical', 'Мед. работник'],
 ];
+
+// Газодымозащитник выводится отдельной строкой ПОД итогом «Всего»
+// и в сумму дежурного караула не входит.
+const GUARD_GAS_FIELD = ['gas_protection', 'Газодымозащитник'];
 
 const ABSENT_FIELDS = [
     ['vacation', 'Отпуск'],
@@ -244,14 +248,19 @@ const composeExtinguishing = (saved) => {
 // ------------------------------------------------------------
 // Поле ввода числа
 // ------------------------------------------------------------
-const NumberInput = ({ value, onChange, disabled = false }) => (
+const NumberInput = ({ value, onChange, disabled = false, highlight = false }) => (
     <input
         type="number"
         min={0}
         value={value ?? 0}
         disabled={disabled}
         onChange={(e) => onChange(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
-        className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-center text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-500 disabled:cursor-not-allowed disabled:opacity-50"
+        className={cn(
+            'w-16 rounded-md border px-2 py-1 text-center text-sm text-slate-800 focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-50',
+            highlight
+                ? 'border-amber-500 bg-amber-200 font-semibold text-amber-900 ring-2 ring-amber-300 focus:ring-amber-500'
+                : 'border-slate-300 bg-white focus:ring-orange-500'
+        )}
     />
 );
 
@@ -259,10 +268,30 @@ const NumCell = ({ value }) => (
     <span className="font-medium text-slate-800 tabular-nums">{value ?? 0}</span>
 );
 
+// Синхронизация количества техники: статус техники → колонка строевой записки.
+//  «В ремонте»        → «Ремонт»;
+//  «В боевом резерве» → «В резерве»;
+//  все остальные      → «В расчете».
+// Если в категории техники нужной колонки нет — вернём null
+// (техника попадёт в список «не удалось найти совмещение»).
+const normalizeStatusName = (v) => String(v || '').trim().toLowerCase().replace(/ё/g, 'е');
+
+const syncColumnForStatus = (statusName, columns) => {
+    const s = normalizeStatusName(statusName);
+    if (s === 'в ремонте') {
+        return columns.some((c) => c.key === 'repair') ? 'repair' : null;
+    }
+    if (s === 'в боевом резерве') {
+        const col = columns.find((c) => normalizeStatusName(c.label) === 'в резерве');
+        return col ? col.key : null;
+    }
+    return columns.some((c) => c.key === 'in_calc') ? 'in_calc' : null;
+};
+
 // ------------------------------------------------------------
 // Вкладка «Техника» — блоки по категориям
 // ------------------------------------------------------------
-const TechniqueTab = ({ note, onChangeRow, onChangeExtinguishing, disabled }) => {
+const TechniqueTab = ({ note, onChangeRow, onChangeExtinguishing, disabled, highlightCells }) => {
     const rows = note?.technique || [];
     const ext = note?.extinguishing || blankExtinguishing();
     const setCell = (unitTypeId, key, value) => onChangeRow(unitTypeId, key, num(value));
@@ -346,6 +375,7 @@ const TechniqueTab = ({ note, onChangeRow, onChangeExtinguishing, disabled }) =>
                                                 <NumberInput
                                                     value={row[c.key]}
                                                     disabled={disabled}
+                                                    highlight={!!highlightCells?.has(`${row.unit_type_id}:${c.key}`)}
                                                     onChange={(v) => setCell(row.unit_type_id, c.key, v)}
                                                 />
                                             </td>
@@ -510,6 +540,9 @@ const PersonnelTab = ({ note, onChange, disabled }) => {
                     <div className="flex items-center justify-between py-1 bg-slate-100 rounded-md px-2 mt-1">
                         <span className="text-sm font-medium text-slate-700 flex-1">Всего</span>
                         <NumCell value={guardTotal} />
+                    </div>
+                    <div className="mt-1 pt-1 border-t border-dashed border-slate-200">
+                        {labelRow(GUARD_GAS_FIELD[1], p.guard[GUARD_GAS_FIELD[0]], (v) => setField('guard', GUARD_GAS_FIELD[0], v))}
                     </div>
                 </div>
             </div>
@@ -781,6 +814,17 @@ const LineNotesPage = () => {
     const [approveOpen, setApproveOpen] = useState(false);
     const [unapproveOpen, setUnapproveOpen] = useState(false);
 
+    // —— Синхронизация количества техники со справочником техники ——
+    const [syncConfirmOpen, setSyncConfirmOpen] = useState(false);
+    const [syncPending, setSyncPending] = useState(false);
+    // Техника, которой не нашлось совмещение в строевой записке
+    const [syncUnmatched, setSyncUnmatched] = useState([]);
+    // Изменённые синхронизацией ячейки: { key, cells: Set<`typeId:column`> }.
+    // Подсказка и подсветка живут до сохранения записки.
+    const [syncHighlight, setSyncHighlight] = useState(null);
+    const syncHighlightCells =
+        syncHighlight && syncHighlight.key === noteKey ? syncHighlight.cells : null;
+
     // —— Копирование записки на другую дату ——
     const copyMut = useCopyLineNote();
     const [copyFrom, setCopyFrom] = useState(() => toDateStr(new Date()));
@@ -981,6 +1025,8 @@ const LineNotesPage = () => {
                 });
             }
             setNote((n) => (n ? { ...n, status } : n));
+            // Сохранено — подсветка изменённых синхронизацией полей и подсказка больше не нужны
+            setSyncHighlight(null);
             // Обновляем бейдж подразделения в списке сразу. Инвалидация
             // line-notes-status при сохранении может быть отброшена глобальным
             // троттлингом refetchQueries (App.jsx), поэтому правим кэш напрямую,
@@ -1002,6 +1048,96 @@ const LineNotesPage = () => {
     };
 
     const saving = createMut.isPending || updateMut.isPending;
+
+    // Кнопка «Синхронизация количества техники»: синхронизировать можно только
+    // черновик (утверждённую записку — нельзя).
+    const openSyncDialog = () => {
+        if (!note) return;
+        if (note.status === 'approved') {
+            toast.error('Нельзя синхронизировать утверждённую строевую записку');
+            return;
+        }
+        if (!canEdit) {
+            toast.error('Недостаточно прав для изменения строевой записки');
+            return;
+        }
+        setSyncConfirmOpen(true);
+    };
+
+    // Заполняет колонки количества по технике подразделения:
+    // «В ремонте» → «Ремонт», «В боевом резерве» → «В резерве», остальные → «В расчете».
+    const runSync = async () => {
+        setSyncConfirmOpen(false);
+        if (!note || !activeDeptId) return;
+        setSyncPending(true);
+        try {
+            // Техника подразделения — запрашиваем свежую на момент синхронизации
+            const res = await getLineNoteDepartmentUnits(activeDeptId);
+            const units = Array.isArray(res.data) ? res.data : [];
+            const rowByType = new Map(note.technique.map((r) => [r.unit_type_id, r]));
+            // unit_type_id → { колонка: количество }
+            const counts = new Map();
+            const unmatched = [];
+
+            for (const u of units) {
+                const row = u.type_id ? rowByType.get(u.type_id) : null;
+                const columns = row ? COLUMNS_BY_CATEGORY[row.category] || [] : [];
+                const columnKey = row ? syncColumnForStatus(u.status_name, columns) : null;
+                if (!columnKey) {
+                    unmatched.push({
+                        name: u.name || u.type_name || 'Техника',
+                        plate: u.plate_number || '',
+                        type: u.type_short_name || u.type_name || '',
+                        status: u.status_name || 'без статуса',
+                        reason: !row
+                            ? 'тип техники не отображается в строевой записке'
+                            : 'для статуса нет подходящей колонки в этой категории',
+                    });
+                    continue;
+                }
+                if (!counts.has(row.unit_type_id)) counts.set(row.unit_type_id, {});
+                const c = counts.get(row.unit_type_id);
+                c[columnKey] = (c[columnKey] || 0) + 1;
+            }
+
+            const technique = note.technique.map((row) => {
+                const columns = COLUMNS_BY_CATEGORY[row.category] || [];
+                const c = counts.get(row.unit_type_id) || {};
+                const next = { ...row };
+                for (const col of columns) next[col.key] = c[col.key] || 0;
+                return next;
+            });
+
+            // Подсвечиваем поля, значения которых отличаются от сохранённых
+            const baseRows = new Map(
+                (baseNote?.technique || []).map((r) => [r.unit_type_id, r])
+            );
+            const changed = new Set();
+            for (const row of technique) {
+                const baseRow = baseRows.get(row.unit_type_id) || {};
+                for (const col of COLUMNS_BY_CATEGORY[row.category] || []) {
+                    if (num(row[col.key]) !== num(baseRow[col.key])) {
+                        changed.add(`${row.unit_type_id}:${col.key}`);
+                    }
+                }
+            }
+
+            setNote((n) => (n ? { ...n, technique } : n));
+            setSyncHighlight({ key: noteKey, cells: changed });
+
+            if (unmatched.length) {
+                setSyncUnmatched(unmatched);
+            } else {
+                toast.success('Количество техники синхронизировано');
+            }
+        } catch (e) {
+            toast.error(
+                e?.response?.data?.error || 'Не удалось синхронизировать количество техники'
+            );
+        } finally {
+            setSyncPending(false);
+        }
+    };
 
     return (
         <div className="space-y-6">
@@ -1220,6 +1356,23 @@ const LineNotesPage = () => {
                                     Черновик
                                 </Badge>
                             ))}
+                        {activeDeptId && note && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={openSyncDialog}
+                                disabled={syncPending}
+                                className="rounded-lg border-amber-300 hover:bg-amber-50 hover:text-amber-800"
+                                title="Заполнить количество техники по текущим статусам техники подразделения"
+                            >
+                                {syncPending ? (
+                                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                ) : (
+                                    <RefreshCw className="h-4 w-4 mr-2 text-amber-600" />
+                                )}
+                                Синхронизация количества техники
+                            </Button>
+                        )}
                     </div>
                     <div className="flex items-center gap-2">
                         {activeDeptId && note && canEdit && (
@@ -1272,6 +1425,17 @@ const LineNotesPage = () => {
                                 Загрузка...
                             </div>
                         ) : (
+                            <>
+                                {syncHighlightCells && syncHighlightCells.size > 0 && (
+                                    <div className="mb-3 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                                        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                                        <span>
+                                            Все изменённые поля выделены цветом. Нажмите «Сохранить»,
+                                            чтобы применить изменения — после сохранения подсказка
+                                            и выделение исчезнут.
+                                        </span>
+                                    </div>
+                                )}
                             <Tabs defaultValue="technique">
                                 <TabsList className="gap-1 p-1 rounded-lg bg-slate-100 dark:bg-white/5 h-auto">
                                     <TabsTrigger value="technique" className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-orange-500 data-[state=active]:to-red-600 data-[state=active]:text-white rounded-md px-4 py-1.5 font-semibold">
@@ -1287,6 +1451,7 @@ const LineNotesPage = () => {
                                         onChangeRow={setTechniqueCell}
                                         onChangeExtinguishing={setExtinguishing}
                                         disabled={!canEdit}
+                                        highlightCells={syncHighlightCells}
                                     />
                                 </TabsContent>
                                 <TabsContent value="personnel">
@@ -1296,10 +1461,66 @@ const LineNotesPage = () => {
                                         disabled={!canEdit}
                                     />
                                 </TabsContent>
-                            </Tabs>
+                                </Tabs>
+                            </>
                         )}
                     </CardContent>
                 </Card>
+
+                {/* Подтверждение синхронизации количества техники */}
+                <AlertDialog open={syncConfirmOpen} onOpenChange={setSyncConfirmOpen}>
+                    <AlertDialogContent className="rounded-2xl">
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>Синхронизация количества техники</AlertDialogTitle>
+                            <AlertDialogDescription>
+                                Вы действительно хотите провести синхронизацию? Колонки с
+                                количеством техники будут заполнены по текущим статусам
+                                техники подразделения (в ремонте → «Ремонт», в боевом
+                                резерве → «В резерве», остальные → «В расчете»).
+                            </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel className="rounded-lg">Отмена</AlertDialogCancel>
+                            <AlertDialogAction
+                                onClick={runSync}
+                                className="bg-amber-600 hover:bg-amber-700 rounded-lg"
+                            >
+                                Да, синхронизировать
+                            </AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
+
+                {/* Техника, которой не нашлось совмещение в строевой записке */}
+                <AlertDialog
+                    open={syncUnmatched.length > 0}
+                    onOpenChange={(o) => { if (!o) setSyncUnmatched([]); }}
+                >
+                    <AlertDialogContent className="rounded-2xl">
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>Не удалось найти совмещение в строевой записке</AlertDialogTitle>
+                            <AlertDialogDescription>
+                                Для следующей техники подразделения не нашлось подходящего типа
+                                или колонки в строевой записке — она не попала в количество.
+                            </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
+                            {syncUnmatched.map((u, i) => (
+                                <div key={`${u.name}-${i}`} className="px-3 py-2 text-sm text-slate-700">
+                                    <div className="font-medium">
+                                        {u.name}{u.plate ? ` (${u.plate})` : ''}
+                                    </div>
+                                    <div className="text-xs text-slate-500">
+                                        {[u.type, `статус: ${u.status}`, u.reason].filter(Boolean).join(' · ')}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                        <AlertDialogFooter>
+                            <AlertDialogAction className="rounded-lg">Понятно</AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
 
                 <AlertDialog open={approveOpen} onOpenChange={setApproveOpen}>
                     <AlertDialogContent className="rounded-2xl">

@@ -150,10 +150,33 @@ const copy = async ({ department_id, from_date, to_date, created_by }) => {
     return { ok: true, note };
 };
 
+// ============================================================
+// ТЕХНИКА ПОДРАЗДЕЛЕНИЯ ДЛЯ СИНХРОНИЗАЦИИ СТРОЕВОЙ ЗАПИСКИ
+// ============================================================
+// Возвращает единицы техники подразделения с типом и текущим статусом —
+// по ним страница строевой заполняет колонки «В расчете / В резерве / Ремонт».
+const getDepartmentUnits = async (departmentId) => {
+    const res = await pool.query(
+        `SELECT u.id, u.name, u.plate_number, u.squad_number, u.type_id,
+                t.name        AS type_name,
+                t.short_name  AS type_short_name,
+                t.category    AS type_category,
+                s.name        AS status_name
+         FROM units u
+         LEFT JOIN unit_types t ON t.id = u.type_id
+         LEFT JOIN unit_statuses s ON s.id = u.status_id
+         WHERE u.department_id = $1
+         ORDER BY t.category ASC, t.sort_order ASC, u.name ASC`,
+        [departmentId]
+    );
+    return res.rows;
+};
+
 module.exports = {
     listByDepartment,
     getByDepartmentAndDate,
     getById,
+    getDepartmentUnits,
     create,
     update,
     copy,

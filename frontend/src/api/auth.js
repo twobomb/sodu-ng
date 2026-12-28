@@ -13,3 +13,9 @@ export const changePassword = (currentPassword, newPassword) =>
     current_password: currentPassword,
     new_password: newPassword,
   });
+
+// Текущее время сервера (мс) — для часов «Время сервера» в шапке
+export const getServerTime = () => apiClient.get('/auth/server-time');
+
+// Пользовательские настройки интерфейса (показывать ли часы)
+export const updatePreferences = (data) => apiClient.patch('/auth/preferences', data);

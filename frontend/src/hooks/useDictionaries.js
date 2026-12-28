@@ -13,6 +13,7 @@ const invalidateAll = (qc) => {
     qc.invalidateQueries(['fire-categories']);
     qc.invalidateQueries(['fire-causes']);
     qc.invalidateQueries(['fire-nonaccount']);
+    qc.invalidateQueries(['fire-extinguishing-means']);
     qc.invalidateQueries({
         predicate: (q) => q.queryKey[0] === 'calls' || q.queryKey[0] === 'call',
     });
@@ -70,3 +71,20 @@ export const useUpdateFireNonaccountReason = () => {
 };
 export const useDeleteFireNonaccountReason = () =>
     mutateFactory(useQueryClient(), api.deleteFireNonaccountReason);
+
+// ============================================================
+// Средства пожаротушения
+// ============================================================
+export const useFireExtinguishingMeans = () =>
+    listHook('fire-extinguishing-means', api.getFireExtinguishingMeans);
+export const useCreateFireExtinguishingMean = () =>
+    mutateFactory(useQueryClient(), api.createFireExtinguishingMean);
+export const useUpdateFireExtinguishingMean = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, data }) => api.updateFireExtinguishingMean(id, data),
+        onSuccess: () => invalidateAll(qc),
+    });
+};
+export const useDeleteFireExtinguishingMean = () =>
+    mutateFactory(useQueryClient(), api.deleteFireExtinguishingMean);

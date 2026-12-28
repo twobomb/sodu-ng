@@ -1,0 +1,54 @@
+
+d:\sodu-ng\frontend\src\pages\calls\CallDetail.jsx
+  302:9   error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+  300 |     // Синхронизация с сервером (если даты меняет другой пользователь)
+  301 |     useEffect(() => {
+> 302 |         setDispatchAt(baseDispatch);
+      |         ^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  303 |         setArrivalAt(baseArrival);
+  304 |         setCanceledAt(baseCanceled);
+  305 |         setCanceled(!!baseCanceled);  react-hooks/set-state-in-effect
+  493:13  error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+  491 |     useEffect(() => {
+  492 |         if (accessOpen && Array.isArray(callDeptsQuery.data)) {
+> 493 |             setAccessSelected(callDeptsQuery.data.map((d) => d.id));
+      |             ^^^^^^^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  494 |         }
+  495 |     }, [accessOpen, callDeptsQuery.data]);
+  496 |                         react-hooks/set-state-in-effect
+  634:8   warning  React Hook useEffect has a missing dependency: 'call'. Either include it or remove the dependency array                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             react-hooks/exhaustive-deps
+  638:13  error    Error: Calling setState synchronously within an effect can trigger cascading renders
+
+Effects are intended to synchronize state between React and external systems such as manually updating the DOM, state management libraries, or other platform APIs. In general, the body of an effect should do one or both of the following:
+* Update external systems with the latest state from React.
+* Subscribe for updates from some external system, calling setState in a callback function when external state changes.
+
+Calling setState synchronously within an effect body causes cascading renders that can hurt performance, and is not recommended. (https://react.dev/learn/you-might-not-need-an-effect).
+
+  636 |     useEffect(() => {
+  637 |         if (call && !dirty) {
+> 638 |             setFormData(fromServer(call));
+      |             ^^^^^^^^^^^ Avoid calling setState() directly within an effect
+  639 |         }
+  640 |     }, [call, dirty]);
+  641 |                                                                                                               react-hooks/set-state-in-effect
+  676:11  warning  The 'fireCats' conditional could make the dependencies of useMemo Hook (at line 684) change on every render. To fix this, wrap the initialization of 'fireCats' in its own useMemo() Hook                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           react-hooks/exhaustive-deps
+  676:11  warning  The 'fireCats' conditional could make the dependencies of useMemo Hook (at line 695) change on every render. To fix this, wrap the initialization of 'fireCats' in its own useMemo() Hook                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           react-hooks/exhaustive-deps
+
+✖ 6 problems (3 errors, 3 warnings)
+
+exit=0 

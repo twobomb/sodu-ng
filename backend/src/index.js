@@ -36,6 +36,8 @@ const callJournalRoutes = require('./routes/callJournalRoutes');
 const dailyStatementRoutes = require('./routes/dailyStatementRoutes');
 const callSampleRoutes = require('./routes/callSampleRoutes');
 const callColorRoutes = require('./routes/callColorRoutes');
+const fireExtinguishingMeanRoutes = require('./routes/fireExtinguishingMeanRoutes');
+const rtpReportRoutes = require('./routes/rtpReportRoutes');
 
 const { verifyToken } = require('./utils/jwt');
 const { touchSession } = require('./services/authService');
@@ -96,6 +98,8 @@ app.use('/api/call-journal', callJournalRoutes);
 app.use('/api/daily-statement', dailyStatementRoutes);
 app.use('/api/call-samples', callSampleRoutes);
 app.use('/api/call-colors', callColorRoutes);
+app.use('/api/fire-extinguishing-means', fireExtinguishingMeanRoutes);
+app.use('/api/rtp-report', rtpReportRoutes);
 
 // Кэшированная проверка БД — реальный запрос уходит в Postgres не чаще, чем раз в 10 сек,
 // независимо от числа клиентов.

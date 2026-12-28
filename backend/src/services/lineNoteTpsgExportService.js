@@ -133,7 +133,8 @@ const computeValues = (data) => {
     for (const col of Object.keys(GUARD)) {
         const val = num(g[GUARD[col]]);
         v[Number(col)] = val;
-        guardSum += val;
+        // Газодымозащитник в сумму «Всего» не входит
+        if (GUARD[col] !== 'gas_protection') guardSum += val;
     }
     v[174] = guardSum;
 

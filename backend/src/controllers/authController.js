@@ -113,6 +113,7 @@ const login = asyncHandler(async (req, res) => {
                 can_view_all: user.can_view_all,
                 permissions: user.permissions,
                 department_ids: user.department_ids || [],
+                show_clock: user.show_clock !== false,
                 ...passwordInfo,
             },
             token: session.token,
@@ -197,9 +198,46 @@ const changePassword = asyncHandler(async (req, res) => {
     }
 });
 
+// ============================================================
+// Время сервера + пользовательские настройки интерфейса
+// ============================================================
+
+// GET /api/auth/server-time — текущее время сервера (мс).
+// Используется часами в шапке: клиент считает оффсет «сервер − компьютер»
+// и показывает серверное время как локальное + оффсет.
+const getServerTime = (req, res) => {
+    res.json({ now: Date.now() });
+};
+
+const preferencesSchema = Joi.object({
+    show_clock: Joi.boolean().required(),
+});
+
+// PATCH /api/auth/preferences — сохранить настройки пользователя
+const updatePreferences = asyncHandler(async (req, res) => {
+    const { error, value } = preferencesSchema.validate(req.body || {});
+    if (error) return res.status(400).json({ error: error.details[0].message });
+
+    try {
+        await pool.query(
+            `UPDATE users SET show_clock = $1, updated_at = NOW() WHERE id = $2`,
+            [!!value.show_clock, req.user.id]
+        );
+        res.json({ ok: true, show_clock: !!value.show_clock });
+    } catch (err) {
+        logger.error(`Ошибка сохранения настроек ${req.user?.username}: ` + err.message, {
+            stack: err.stack,
+            userId: req.user?.id,
+        });
+        res.status(500).json({ error: 'Не удалось сохранить настройки' });
+    }
+});
+
 module.exports = {
     login,
     logout,
     getMe,
     changePassword,
+    getServerTime,
+    updatePreferences,
 };

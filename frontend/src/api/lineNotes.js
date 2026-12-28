@@ -12,6 +12,10 @@ export const getLineNote = (departmentId, date) =>
 export const getLineNotesStatus = (date) =>
     apiClient.get(`/line-notes/status/${date}`);
 
+// Техника подразделения для «Синхронизации количества техники» в строевой
+export const getLineNoteDepartmentUnits = (departmentId) =>
+    apiClient.get(`/line-notes/units/${departmentId}`);
+
 export const createLineNote = (data) => apiClient.post('/line-notes', data);
 
 export const updateLineNote = (id, data) => apiClient.put(`/line-notes/${id}`, data);

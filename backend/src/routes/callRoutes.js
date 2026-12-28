@@ -32,6 +32,11 @@ const {
     deleteObjectTemplate,
 } = require('../controllers/callObjectTemplateController');
 const {
+    getRtpPositionTemplates,
+    createRtpPositionTemplate,
+    deleteRtpPositionTemplate,
+} = require('../controllers/callRtpPositionTemplateController');
+const {
     getObjectParams,
     createObjectParam,
     deleteObjectParam,
@@ -69,6 +74,10 @@ router.delete('/event-templates/:templateId', requireCallUpdate, deleteEventTemp
 router.get('/object-templates', requirePermission('calls.view'), getObjectTemplates);
 router.post('/object-templates', requireCallUpdate, createObjectTemplate);
 router.delete('/object-templates/:templateId', requireCallUpdate, deleteObjectTemplate);
+// ----- Справочник должностей РТП (тоже до /:id) -----
+router.get('/rtp-position-templates', requirePermission('calls.view'), getRtpPositionTemplates);
+router.post('/rtp-position-templates', requireCallUpdate, createRtpPositionTemplate);
+router.delete('/rtp-position-templates/:templateId', requireCallUpdate, deleteRtpPositionTemplate);
 // ----- Справочники параметров и значений блока «Объекты» (до /:id) -----
 // Просмотр — всем, у кого есть доступ к вызовам; добавление/удаление — только
 // пользователям с правом calls.manage_object_params (проверяется в контроллере).
@@ -97,6 +106,8 @@ router.get('/:id/departments', requirePermission('calls.view'), getCallDepartmen
 router.get('/:id/history', requirePermission('calls.view'), getCallHistory);
 router.put('/:id/departments', requireCallUpdate, setCallDepartments);
 router.put('/:id/status', requirePermission('calls.update_status'), setCallStatus);
+// Привлекаемая техника: добавление — по праву редактирования вызова,
+// удаление единицы дополнительно требует calls.remove_units (проверяется в контроллере)
 router.put('/:id/units', requireCallUpdate, setCallUnits);
 router.post('/:id/events', requireCallUpdate, addCallEvent);
 router.delete('/:id/events/:eventId', requireCallUpdate, deleteCallEvent);

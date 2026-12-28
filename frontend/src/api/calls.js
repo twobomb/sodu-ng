@@ -38,6 +38,12 @@ export const createObjectTemplate = (data) =>
     apiClient.post('/calls/object-templates', data);
 export const deleteObjectTemplate = (templateId) =>
     apiClient.delete(`/calls/object-templates/${templateId}`);
+// Справочник должностей РТП (аналог справочника «Объект»)
+export const getRtpPositionTemplates = () => apiClient.get('/calls/rtp-position-templates');
+export const createRtpPositionTemplate = (data) =>
+    apiClient.post('/calls/rtp-position-templates', data);
+export const deleteRtpPositionTemplate = (templateId) =>
+    apiClient.delete(`/calls/rtp-position-templates/${templateId}`);
 // Справочники параметров и значений блока «Объекты»
 export const getObjectParams = () => apiClient.get('/calls/object-params');
 export const createObjectParam = (data) => apiClient.post('/calls/object-params', data);

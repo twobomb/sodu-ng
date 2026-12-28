@@ -1,5 +1,6 @@
 import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
+import { serverNowLocalInput } from './serverTime';
 
 // ============================================================
 // КОНСТАНТЫ ВЫЗОВОВ
@@ -80,11 +81,10 @@ export const CALL_STATUS_TRANSITIONS = {
 // ============================================================
 const pad = (n) => String(n).padStart(2, '0');
 
-// Текущее локальное время в формате input[type=datetime-local]
-export const nowLocalInput = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
+// Текущее «серверное» время в формате input[type=datetime-local].
+// Источник — время сервера (локальное сейчас + оффсет), а не часы компьютера:
+// так все автоподстановки времени в карточке вызова совпадают с сервером.
+export const nowLocalInput = () => serverNowLocalInput();
 
 // ISO (из БД) → локальная строка datetime-local
 export const toLocalInput = (value) => {

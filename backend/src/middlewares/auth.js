@@ -30,7 +30,7 @@ const authenticate = async (req, res, next) => {
         `
             SELECT
                 u.id, u.username, u.role, u.can_view_all, u.is_blocked,
-                u.password_changed_at, u.password_expires_at,
+                u.password_changed_at, u.password_expires_at, u.show_clock,
                 r.name AS role_name, r.permissions,
                 COALESCE(
                         (SELECT array_agg(department_id) FROM user_departments WHERE user_id = u.id),
@@ -60,6 +60,8 @@ const authenticate = async (req, res, next) => {
         can_view_all: u.can_view_all,
         permissions: u.permissions || [],
         department_ids: u.department_ids || [],
+        // Настройка «Отображать часы времени сервера» (по умолчанию включена)
+        show_clock: u.show_clock !== false,
         // Сведения о сроке действия пароля — нужны интерфейсу для
         // предупреждения «срок истекает» и для вкладки «Безопасность».
         ...securityService.buildPasswordInfo({

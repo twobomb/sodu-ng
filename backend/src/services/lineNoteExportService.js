@@ -88,7 +88,8 @@ const loadDepartments = async () => {
          FROM departments d
          LEFT JOIN garrisons g ON d.garrison_id = g.id
          LEFT JOIN department_types dt ON d.department_type_id = dt.id
-         ORDER BY g.sort_order ASC, d.sort_order ASC, d.name ASC`
+         ORDER BY g.sort_order ASC, g.name ASC,
+                  d.parent_id NULLS FIRST, d.sort_order ASC, d.name ASC`
     );
     const rows = [];
     const ignored = [];

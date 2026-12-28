@@ -5,6 +5,7 @@ const { requirePermission } = require('../middlewares/permissionGuard');
 const {
     listByDepartment,
     getByDate,
+    getDepartmentUnits,
     create,
     update,
     copy,
@@ -17,6 +18,12 @@ router.use(authenticate);
 
 // Просмотр
 router.get('/status/:date', requirePermission('line_notes.view'), statusByDate);
+// Техника подразделения для синхронизации количества в строевой записке
+router.get(
+    '/units/:departmentId',
+    requirePermission('line_notes.view'),
+    getDepartmentUnits
+);
 router.get(
     '/department/:departmentId/:date',
     requirePermission('line_notes.view'),

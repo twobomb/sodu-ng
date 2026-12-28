@@ -353,9 +353,29 @@ const update = asyncHandler(async (req, res) => {
     }
 });
 
+// GET /api/line-notes/units/:departmentId — техника подразделения
+// для «Синхронизации количества техники» в строевой записке
+const getDepartmentUnits = asyncHandler(async (req, res) => {
+    const { error, value } = listParamsSchema.validate(req.params);
+    if (error) return res.status(400).json({ error: 'Некорректный id подразделения' });
+
+    try {
+        if (!(await doAccessCheck(res, req.user, value.departmentId))) return;
+        const units = await lineNoteService.getDepartmentUnits(value.departmentId);
+        res.json(units);
+    } catch (err) {
+        logger.error('Ошибка получения техники подразделения для синхронизации: ' + err.message, {
+            stack: err.stack,
+            user: req.user?.id,
+        });
+        res.status(500).json({ error: 'Ошибка получения техники подразделения' });
+    }
+});
+
 module.exports = {
     listByDepartment,
     getByDate,
+    getDepartmentUnits,
     create,
     update,
     copy,

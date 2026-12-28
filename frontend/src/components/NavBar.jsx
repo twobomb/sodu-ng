@@ -1,4 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
 import {
     Flame,
     Siren,
@@ -18,6 +19,7 @@ import {
     LayoutGrid,
     FolderTree,
     Ban,
+    FireExtinguisher,
     ListFilter,
     Moon,
     Sun,
@@ -30,6 +32,7 @@ import {
 import { useTheme } from 'next-themes';
 
 import { useAuth } from '../context/AuthContext';
+import ServerClock from './ServerClock';
 import { Button } from '@/components/ui/button';
 import { usePermissions } from '../hooks/usePermissions';
 import { useOnlineUsers } from '../hooks/useOnlineUsers';
@@ -41,6 +44,15 @@ import {
     DropdownMenuSeparator,
     DropdownMenuLabel,
 } from '@/components/ui/dropdown-menu';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { useChatUnreadCounts } from '../hooks/useChat';
 
 const NavBar = () => {
@@ -53,6 +65,8 @@ const NavBar = () => {
     const onlineCount = Array.isArray(onlineUsers) ? onlineUsers.length : 0;
     const { setTheme, resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
+    // Центрированное окно после скрытия часов
+    const [clockHiddenInfoOpen, setClockHiddenInfoOpen] = useState(false);
 
 
     const isActive = (path) =>
@@ -88,7 +102,7 @@ const NavBar = () => {
                         <div className="h-10 w-10 rounded-full bg-gradient-to-br from-orange-500 to-red-600 flex items-center justify-center shadow-md group-hover:shadow-lg transition-all group-hover:scale-105">
                             <Flame className="h-6 w-6 text-white" />
                         </div>
-                        <div>
+                        <div className="hidden fhd:block">
               <span className="text-xl font-bold text-slate-800 tracking-tight">
                 СОДУ
               </span>
@@ -140,8 +154,8 @@ const NavBar = () => {
                                         : 'text-slate-600 hover:bg-slate-100'
                                 }`}
                             >
-                                <Users className="h-4 w-4 mr-2" />
-                                Л/С
+                                <Users className="h-4 w-4 fhd:mr-2" />
+                                <span className="hidden fhd:inline">Л/С</span>
                             </Button>
                         )}
 
@@ -156,10 +170,10 @@ const NavBar = () => {
                                                 : 'text-slate-600 hover:bg-slate-100'
                                         }`}
                                     >
-                                        <Activity className="h-4 w-4 mr-2" />
-                                        Мониторинг
+                                        <Activity className="h-4 w-4 fhd:mr-2" />
+                                        <span className="hidden fhd:inline">Мониторинг</span>
                                         <ChevronDown
-                                            className={`h-3 w-3 ml-1 transition-transform ${
+                                            className={`hidden fhd:inline h-3 w-3 fhd:ml-1 transition-transform ${
                                                 isMonitoringSection ? 'rotate-180' : ''
                                             }`}
                                         />
@@ -201,9 +215,9 @@ const NavBar = () => {
                                             : 'text-slate-600 hover:bg-slate-100'
                                     }`}
                                 >
-                                    <LayoutGrid className="h-4 w-4 mr-2" />
-                                    Дополнительно
-                                    <ChevronDown className="h-3 w-3 ml-1" />
+                                    <LayoutGrid className="h-4 w-4 fhd:mr-2" />
+                                    <span className="hidden fhd:inline">Дополнительно</span>
+                                    <ChevronDown className="hidden fhd:inline h-3 w-3 fhd:ml-1" />
                                 </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="start">
@@ -272,6 +286,9 @@ const NavBar = () => {
                                             <DropdownMenuItem icon={Ban} onClick={() => navigate('/dictionaries/fire-nonaccount')}>
                                                 Пожар не подлежит учёту — причины
                                             </DropdownMenuItem>
+                                            <DropdownMenuItem icon={FireExtinguisher} onClick={() => navigate('/dictionaries/fire-extinguishing-means')}>
+                                                Средства пожаротушения
+                                            </DropdownMenuItem>
                                             {has('units.view') && (
                                                 <DropdownMenuItem icon={Truck} onClick={() => navigate('/unit-types')}>
                                                     Типы техники
@@ -302,7 +319,7 @@ const NavBar = () => {
                                 </DropdownMenuContent>
                             </DropdownMenu>
 
-                        {(has('line_notes.view') || has('call_journal.export') || has('daily_statement.export') || has('call_samples.view')) && (
+                        {(has('line_notes.view') || has('call_journal.export') || has('daily_statement.export') || has('rtp_report.view') || has('call_samples.view')) && (
                             <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                     <Button
@@ -343,6 +360,14 @@ const NavBar = () => {
                                             Выгрузка суточной ведомости
                                         </DropdownMenuItem>
                                     )}
+                                    {has('rtp_report.view') && (
+                                        <DropdownMenuItem
+                                            icon={FileSpreadsheet}
+                                            onClick={() => navigate('/reports/rtp-report')}
+                                        >
+                                            Расчёт количества РТП
+                                        </DropdownMenuItem>
+                                    )}
                                     {has('call_samples.view') && (
                                         <DropdownMenuItem
                                             icon={ListFilter}
@@ -364,8 +389,8 @@ const NavBar = () => {
                                         : 'text-slate-600 hover:bg-slate-100'
                                 }`}
                             >
-                                <HelpCircle className="h-4 w-4 mr-2" />
-                                Справка
+                                <HelpCircle className="h-4 w-4 fhd:mr-2" />
+                                <span className="hidden fhd:inline">Справка</span>
                             </Button>
                         </Link>
                     </div>
@@ -383,6 +408,9 @@ const NavBar = () => {
                     </Link>
                     {/* Пользователь и выход */}
                     <div className="flex items-center gap-4">
+                        {user?.show_clock !== false && (
+                            <ServerClock onHidden={() => setClockHiddenInfoOpen(true)} />
+                        )}
                         <div className="text-right">
                             <p className="text-sm font-semibold text-slate-700">
                                 {user?.username}
@@ -422,14 +450,36 @@ const NavBar = () => {
                         <Button
                             variant="outline"
                             onClick={logout}
+                            title="Выйти"
                             className="rounded-lg border-slate-200 hover:bg-red-50 hover:text-red-600 hover:border-red-200 transition-all"
                         >
-                            <LogOut className="h-4 w-4 mr-2" />
-                            Выйти
+                            <LogOut className="h-4 w-4 fhd:mr-2" />
+                            <span className="hidden fhd:inline">Выйти</span>
                         </Button>
                     </div>
                 </div>
             </div>
+
+            {/* Центрированное подтверждение после скрытия часов */}
+            <AlertDialog open={clockHiddenInfoOpen} onOpenChange={setClockHiddenInfoOpen}>
+                <AlertDialogContent className="rounded-2xl">
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Часы скрыты</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            Вернуть часы можно через «Дополнительно → Настройки → Время» —
+                            поставьте галочку «Отображать часы».
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogAction
+                            onClick={() => setClockHiddenInfoOpen(false)}
+                            className="rounded-lg"
+                        >
+                            Понятно
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </nav>
     );
 };

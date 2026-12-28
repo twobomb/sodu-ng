@@ -298,6 +298,39 @@ export const useDeleteObjectTemplate = () => {
 };
 
 // ============================================================
+// СПРАВОЧНИК ДОЛЖНОСТЕЙ РТП (аналог справочника «Объект»)
+// ============================================================
+export const useRtpPositionTemplates = () =>
+    useQuery({
+        queryKey: ['calls', 'rtp-position-templates'],
+        queryFn: () => api.getRtpPositionTemplates().then((r) => r.data),
+        refetchOnWindowFocus: false,
+    });
+
+export const useCreateRtpPositionTemplate = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (data) => api.createRtpPositionTemplate(data),
+        onSuccess: () => qc.invalidateQueries(['calls', 'rtp-position-templates']),
+    });
+};
+
+export const useDeleteRtpPositionTemplate = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (templateId) => api.deleteRtpPositionTemplate(templateId),
+        onSuccess: () => qc.invalidateQueries(['calls', 'rtp-position-templates']),
+        onError: (e) => {
+            if (e?.response?.status === 404) {
+                qc.invalidateQueries(['calls', 'rtp-position-templates']);
+                return;
+            }
+            throw e;
+        },
+    });
+};
+
+// ============================================================
 // СПРАВОЧНИКИ ПАРАМЕТРОВ И ЗНАЧЕНИЙ БЛОКА «ОБЪЕКТЫ»
 // ============================================================
 export const useObjectParams = () =>

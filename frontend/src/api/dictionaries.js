@@ -24,3 +24,13 @@ export const updateFireNonaccountReason = (id, data) =>
     apiClient.put(`/fire-nonaccount-reasons/${id}`, data);
 export const deleteFireNonaccountReason = (id) =>
     apiClient.delete(`/fire-nonaccount-reasons/${id}`);
+
+// ----- Средства пожаротушения -----
+export const getFireExtinguishingMeans = () =>
+    apiClient.get('/fire-extinguishing-means');
+export const createFireExtinguishingMean = (data) =>
+    apiClient.post('/fire-extinguishing-means', data);
+export const updateFireExtinguishingMean = (id, data) =>
+    apiClient.put(`/fire-extinguishing-means/${id}`, data);
+export const deleteFireExtinguishingMean = (id) =>
+    apiClient.delete(`/fire-extinguishing-means/${id}`);

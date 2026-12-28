@@ -20,6 +20,7 @@ import {
     Volume2,
     MessageSquareMore,
     ShieldCheck,
+    Clock,
 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { usePermissions } from '../../hooks/usePermissions';
@@ -28,6 +29,7 @@ import FilesTab from './FilesTab';
 import SoundsTab from './SoundsTab';
 import SoduTab from './SoduTab';
 import SecurityTab from './SecurityTab';
+import TimeTab from './TimeTab';
 
 const SettingsPage = () => {
     const { isDeveloper, has } = usePermissions();
@@ -41,6 +43,8 @@ const SettingsPage = () => {
     const showSounds = true;
     // «Безопасность» — доступна всем (смена собственного пароля)
     const showSecurity = true;
+    // «Время» (часы «Время сервера») — доступна всем
+    const showTime = true;
     // «Настройки чата» — только если есть доступ к чату
     const showChatSettings = has('chat.use');
     // «Настройки СОДУ» — только по праву sodu.settings
@@ -51,6 +55,7 @@ const SettingsPage = () => {
     if (showFiles) availableTabs.push('files');
     if (showSounds) availableTabs.push('sounds');
     if (showSecurity) availableTabs.push('security');
+    if (showTime) availableTabs.push('time');
     if (showChatSettings) availableTabs.push('chat-settings');
     if (showSodu) availableTabs.push('sodu');
 
@@ -85,7 +90,10 @@ const SettingsPage = () => {
             </div>
 
             <Tabs defaultValue={defaultTab}>
-                <TabsList className="bg-white shadow-sm rounded-xl p-1 inline-flex w-auto">
+                <TabsList
+                    className="bg-white shadow-sm rounded-xl p-1 inline-flex flex-wrap items-center justify-start gap-1 h-auto w-auto max-w-full group-data-horizontal/tabs:h-auto [&>*]:flex-none"
+                    style={{ height: 'auto' }}
+                >
                     {showSystem && (
                         <TabsTrigger
                             value="system"
@@ -120,6 +128,15 @@ const SettingsPage = () => {
                         >
                             <ShieldCheck className="h-4 w-4 mr-2" />
                             Безопасность
+                        </TabsTrigger>
+                    )}
+                    {showTime && (
+                        <TabsTrigger
+                            value="time"
+                            className="rounded-lg data-[state=active]:bg-orange-500 data-[state=active]:text-white px-4"
+                        >
+                            <Clock className="h-4 w-4 mr-2" />
+                            Время
                         </TabsTrigger>
                     )}
                     {showChatSettings && (
@@ -189,6 +206,12 @@ const SettingsPage = () => {
                                 </Button>
                             </CardContent>
                         </Card>
+                    </TabsContent>
+                )}
+
+                {showTime && (
+                    <TabsContent value="time" className="mt-4">
+                        <TimeTab />
                     </TabsContent>
                 )}
 

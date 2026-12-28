@@ -50,7 +50,9 @@ const dayKey = (d) =>
 // ============================================================
 // ЗАГРУЗКА ДАННЫХ
 // ============================================================
-// Вызовы за период определяются по дате закрытия вызова (calls.closed_at)
+// Вызовы за период определяются по дате закрытия вызова (calls.closed_at),
+// а внутри периода (и внутри каждой даты журнала) сортируются по времени
+// получения сообщения — так же, как в карточке вызова.
 const loadCalls = async (startUtc, endUtc) => {
     const res = await pool.query(
         `SELECT c.id, c.message_received_at, c.closed_at, c.address, c.description,
@@ -60,7 +62,7 @@ const loadCalls = async (startUtc, endUtc) => {
          FROM calls c
          WHERE c.closed_at >= $1 AND c.closed_at < $2
            AND c.status <> 'deleted'
-         ORDER BY c.closed_at ASC`,
+         ORDER BY c.message_received_at ASC, c.closed_at ASC`,
         [startUtc, endUtc]
     );
     return res.rows;
@@ -186,6 +188,15 @@ const exportJournal = async ({
     const callIds = calls.map((c) => c.id);
     const unitsByCall = await loadUnits(callIds);
     const eventsByCall = await loadEvents(callIds);
+
+    // Сортировка по времени получения сообщения (а не по времени закрытия):
+    // порядок строк в журнале и нумерация внутри даты — как «Время получения
+    // сообщения» в карточке. Дни по-прежнему группируются по дате закрытия.
+    // Вызовы без времени получения (старые импортированные) — в конце даты.
+    const msgTs = (c) =>
+        c.message_received_at ? new Date(c.message_received_at).getTime() : Number.POSITIVE_INFINITY;
+    const closedTs = (c) => (c.closed_at ? new Date(c.closed_at).getTime() : Number.POSITIVE_INFINITY);
+    calls.sort((a, b) => msgTs(a) - msgTs(b) || closedTs(a) - closedTs(b));
 
     // Группировка по локальной дате ЗАКРЫТИЯ вызова (выгрузка идёт по дате закрытия)
     const dayById = new Map();

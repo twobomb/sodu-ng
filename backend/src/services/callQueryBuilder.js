@@ -72,6 +72,8 @@ const FIRE_MEANS_NAMES = [
     'Ств. "А"',
     'Лафетный ствол',
     'СВП',
+    'Потушено до прибытия',
+    'Подручные средства',
     'Иные',
 ];
 
@@ -116,7 +118,6 @@ const FIELD_LIST = [
     // ---- Общая информация ----
     { key: 'type', label: 'Тип вызова', group: GROUP_GENERAL, type: 'enum', options: CALL_TYPES.map((t) => ({ value: t, label: t })), sql: 'c.type' },
     col('message_received_at', 'Время получения сообщения', GROUP_GENERAL, 'date', 'c.message_received_at'),
-    refField('municipality_id', 'Муниципальный / городской округ', GROUP_GENERAL, 'municipalities', 'c.municipality_id'),
     col('address', 'Адрес места происшествия', GROUP_GENERAL, 'text', 'c.address'),
     col('object_name', 'Объект', GROUP_GENERAL, 'text', 'c.object_name'),
     {
@@ -126,8 +127,6 @@ const FIELD_LIST = [
         type: 'boolean',
         sql: `(c.type = ANY(${FALSE_CALL_TYPES_SQL}))`,
     },
-    col('dispatch_at', 'Время высылки сил и средств', GROUP_GENERAL, 'date', 'c.dispatch_at'),
-    col('arrival_at', 'Время прибытия', GROUP_GENERAL, 'date', 'c.arrival_at'),
     col('description', 'Описание', GROUP_GENERAL, 'text', 'c.description'),
     col('created_at', 'Дата создания карточки в системе', GROUP_GENERAL, 'date', 'c.created_at'),
 
@@ -371,11 +370,12 @@ const buildObjParamValue = (cond, ctx) => {
         `WHERE ${parts.join(' AND ')})`;
 };
 
-// Поля, удалённые из системы (личный состав, площадь пожара, дата возникновения).
-// Сохранённые выборки могли ссылаться на них — такие условия молча пропускаем,
-// чтобы старая выборка не ломалась.
+// Поля, удалённые из системы (личный состав, площадь пожара, дата возникновения,
+// муниципальный округ, время высылки и прибытия). Сохранённые выборки могли
+// ссылаться на них — такие условия молча пропускаем, чтобы старая выборка не ломалась.
 const LEGACY_FIELD_KEYS = new Set([
     'incident_at', 'fire_area', 'staff_department_id', 'staff_name', 'staff_total',
+    'municipality_id', 'dispatch_at', 'arrival_at',
 ]);
 
 // Одно условие

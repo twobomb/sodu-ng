@@ -1,11 +1,11 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useBlocker } from 'react-router-dom';
-import { useCall, useMunicipalities, useUpdateCall, useDeleteCall, useRestoreCall, useUpdateCallIdentity, useUpdateCallCloseDate, useSetCallStatus, useSetCallUnits, useAddCallEvent, useDeleteCallEvent, useCallDepartments, useSetCallDepartments, useEventTemplates, useCreateEventTemplate, useDeleteEventTemplate, useObjectTemplates, useCreateObjectTemplate, useDeleteObjectTemplate, useCallHistory } from '../../hooks/useCalls';
+import { useCall, useUpdateCall, useDeleteCall, useRestoreCall, useUpdateCallIdentity, useUpdateCallCloseDate, useSetCallStatus, useSetCallUnits, useAddCallEvent, useDeleteCallEvent, useCallDepartments, useSetCallDepartments, useEventTemplates, useCreateEventTemplate, useDeleteEventTemplate, useObjectTemplates, useCreateObjectTemplate, useDeleteObjectTemplate, useRtpPositionTemplates, useCreateRtpPositionTemplate, useDeleteRtpPositionTemplate, useCallHistory } from '../../hooks/useCalls';
 import { useUnits, useUnitStatuses, useChangeUnitStatus, useAvailableCalls } from '../../hooks/useUnits';
 import { useDepartments } from '../../hooks/useDepartments';
 import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../hooks/usePermissions';
-import { useFireCategories, useFireCauses, useFireNonaccountReasons } from '../../hooks/useDictionaries';
+import { useFireCategories, useFireCauses, useFireNonaccountReasons, useFireExtinguishingMeans } from '../../hooks/useDictionaries';
 import { CALL_TYPES, FIRE_TYPES, CALL_RANKS, CALL_STATUS_META, CALL_STATUS_TRANSITIONS, AREA_TYPES, nowLocalInput, toLocalInput, toIso, formatDateTime } from '../../lib/calls';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -45,25 +45,14 @@ import { ArrowLeft, Save, Plus, Trash2, Loader2, Siren, User, ChevronDown, Shiel
 // Поля-даты вызова (в БД — timestamptz)
 const DATETIME_FIELDS = [
     'message_received_at',
-    'dispatch_at',
-    'arrival_at',
     'localization_at',
     'open_fire_eliminated_at',
     'fire_eliminated_at',
     'first_barrel_at',
 ];
 
-// Пресеты средств пожаротушения (строка «Средства пожаротушения»)
-// qty — поле количества; text — текстовое поле («Иные»).
-const FIRE_MEANS_PRESETS = [
-    { id: 'clappers', label: 'Хлопушки' },
-    { id: 'rp18', label: 'РП-18' },
-    { id: 'barrel_b', label: 'Ств. "Б"', qty: true },
-    { id: 'barrel_a', label: 'Ств. "А"', qty: true },
-    { id: 'lafet', label: 'Лафетный ствол', qty: true },
-    { id: 'svp', label: 'СВП', qty: true },
-    { id: 'other', label: 'Иные', text: true },
-];
+// Пресеты средств пожаротушения удалены — список берётся из справочника
+// «Средства пожаротушения» (таблица fire_extinguishing_means).
 
 // Подписи и оформление типов действий в истории вызова
 const HISTORY_ACTION_META = {
@@ -96,10 +85,7 @@ const EMPTY_FORM = {
     type: 'Пожар',
     rank: '',
     message_received_at: '',
-    municipality_id: '',
     address: '',
-    dispatch_at: '',
-    arrival_at: '',
     localization_at: '',
     open_fire_eliminated_at: '',
     fire_eliminated_at: '',
@@ -119,7 +105,6 @@ const EMPTY_FORM = {
     dtp_circumstances: '',
     dtp_vehicle_marks: [],
     dtp_work_description: '',
-    involved_other_means: [],
     fire_leaders: [],
     fire_extinguishing_means: [],
     gdzs_used: false,
@@ -133,7 +118,6 @@ const fromServer = (call) => {
     for (const k of DATETIME_FIELDS) f[k] = toLocalInput(call?.[k]);
     f.type = call?.type || 'Пожар';
     f.rank = call?.rank || '';
-    f.municipality_id = call?.municipality_id || '';
     f.address = call?.address || '';
     f.description = call?.description || '';
     f.area_type = call?.area_type || 'urban';
@@ -148,7 +132,6 @@ const fromServer = (call) => {
     f.dtp_circumstances = call?.dtp_circumstances || '';
     f.dtp_vehicle_marks = Array.isArray(call?.dtp_vehicle_marks) ? call.dtp_vehicle_marks : [];
     f.dtp_work_description = call?.dtp_work_description || '';
-    f.involved_other_means = Array.isArray(call?.involved_other_means) ? call.involved_other_means : [];
     f.fire_leaders = Array.isArray(call?.fire_leaders) ? call.fire_leaders : [];
     f.fire_extinguishing_means = Array.isArray(call?.fire_extinguishing_means) ? call.fire_extinguishing_means : [];
     f.gdzs_used = !!call?.gdzs_used;
@@ -157,16 +140,22 @@ const fromServer = (call) => {
     return f;
 };
 
-const DateTimeField = ({ id, label, value, onChange, disabled, onFocusSetNow }) => (
+const DateTimeField = ({ id, label, value, onChange, disabled, onFocusSetNow, locked = false }) => (
     <div className="space-y-2">
-        <Label htmlFor={id}>{label}</Label>
+        <Label htmlFor={id}>
+            {label}
+            {locked && (
+                <span className="ml-1 text-[10px] font-normal text-slate-400">(время уже установлено)</span>
+            )}
+        </Label>
         <Input
             id={id}
             type="datetime-local"
             value={value}
-            disabled={disabled}
+            disabled={disabled || locked}
             onChange={(e) => onChange(e.target.value)}
-            onFocus={() => { if (!value && !disabled) onFocusSetNow(); }}
+            onFocus={() => { if (!value && !disabled && !locked) onFocusSetNow(); }}
+            title={locked ? 'Время уже установлено. Изменять его может пользователь с правом «Повторное изменение времени».' : undefined}
             className="rounded-lg"
         />
     </div>
@@ -263,43 +252,85 @@ const fmtDur = (a, b) => {
     return `${Math.floor(d / 3600000)} ч ${Math.floor((d % 3600000) / 60000)} мин`;
 };
 
-const UnitCallControl = ({ unit, statuses, calls, canEdit, currentCallId, onRemove, onSubmitStatus, onSubmitDates, pending, error }) => {
+const UnitCallControl = ({ unit, statuses, calls, canEdit, currentCallId, callStatus, canEditSetTimes, onRemove, onSubmitStatus, onSubmitDates, pending, error }) => {
     const [dialogOpen, setDialogOpen] = useState(false);
     const baseDispatch = toLocalInput(unit.dispatch_at);
     const baseArrival = toLocalInput(unit.arrival_at);
+    const baseCanceled = toLocalInput(unit.canceled_at);
     const baseReturn = toLocalInput(unit.return_at);
     const [dispatchAt, setDispatchAt] = useState(baseDispatch);
     const [arrivalAt, setArrivalAt] = useState(baseArrival);
+    // «Отбой»: техника отозвана, вместо прибытия заполняется время отбоя
+    const [canceled, setCanceled] = useState(!!baseCanceled);
+    const [canceledAt, setCanceledAt] = useState(baseCanceled);
     const [returnAt, setReturnAt] = useState(baseReturn);
     const durTxt = fmtDur(dispatchAt, arrivalAt);
     const d = dispatchAt ? new Date(dispatchAt) : null;
     const a = arrivalAt ? new Date(arrivalAt) : null;
+    const cAt = canceledAt ? new Date(canceledAt) : null;
     const r = returnAt ? new Date(returnAt) : null;
-    const arrivalInvalid = !!d && !!a && a <= d;
-    const returnInvalid = !!r && (!!(d && r <= d) || !!(a && r <= a));
-    const datesInvalid = arrivalInvalid || returnInvalid;
+    const arrivalInvalid = !canceled && !!d && !!a && a <= d;
+    const cancelInvalid = canceled && !!d && !!cAt && cAt < d;
+    const returnInvalid = !!r && (!!(d && r <= d) || (!canceled && !!(a && r <= a)));
+    const datesInvalid = arrivalInvalid || cancelInvalid || returnInvalid;
     const datesError = arrivalInvalid
         ? 'Время выезда должно быть раньше времени прибытия'
-        : returnInvalid
-            ? (d && r && r <= d ? 'Время возвращения должно быть не раньше времени выезда' : 'Время возвращения должно быть не раньше времени прибытия')
-            : null;
+        : cancelInvalid
+            ? 'Время отбоя должно быть не раньше времени выезда'
+            : returnInvalid
+                ? (d && r && r <= d ? 'Время возвращения должно быть не раньше времени выезда' : 'Время возвращения должно быть не раньше времени прибытия')
+                : null;
     const attachedHere = !!currentCallId && unit.call_id === currentCallId;
+    // Уже установленное время без права «Повторное изменение времени» менять нельзя
+    const lockDispatch = !canEditSetTimes && !!unit.dispatch_at;
+    const lockArrival = !canEditSetTimes && !!unit.arrival_at;
+    const lockCanceled = !canEditSetTimes && !!unit.canceled_at;
+    const lockReturn = !canEditSetTimes && !!unit.return_at;
+    const anyTimeLocked = lockDispatch || lockArrival || lockCanceled || lockReturn;
     // даты изменились относительно серверных
-    const datesDirty = dispatchAt !== baseDispatch || arrivalAt !== baseArrival || returnAt !== baseReturn;
+    const datesDirty =
+        dispatchAt !== baseDispatch ||
+        arrivalAt !== baseArrival ||
+        returnAt !== baseReturn ||
+        canceledAt !== baseCanceled ||
+        canceled !== !!baseCanceled;
 
     // Синхронизация с сервером (если даты меняет другой пользователь)
     useEffect(() => {
         setDispatchAt(baseDispatch);
         setArrivalAt(baseArrival);
+        setCanceledAt(baseCanceled);
+        setCanceled(!!baseCanceled);
         setReturnAt(baseReturn);
-    }, [baseDispatch, baseArrival, baseReturn]);
+    }, [baseDispatch, baseArrival, baseCanceled, baseReturn]);
+
+    // Поля дат, которые отправляются на сервер
+    const buildDates = () => ({
+        dispatch_at: toIso(dispatchAt),
+        arrival_at: canceled ? null : toIso(arrivalAt),
+        return_at: toIso(returnAt),
+        canceled_at: canceled ? toIso(canceledAt) : null,
+        clear_canceled: !canceled && !!baseCanceled,
+    });
 
     return (
         <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="min-w-0">
-                    <div className="text-sm font-medium truncate">{unit.unit_name}</div>
-                    <div className="text-[11px] text-slate-400 truncate">{[unit.type_short_name, unit.plate_number, unit.department_name].filter(Boolean).join(' · ') || '—'}</div>
+            <div className="flex items-start justify-between gap-2 flex-wrap">
+                <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap min-w-0">
+                        <span className="text-sm font-semibold text-slate-800 truncate">{unit.unit_name}</span>
+                        {unit.department_name && (
+                            <span
+                                className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-sm font-semibold text-slate-700 max-w-full truncate"
+                                title={unit.department_name}
+                            >
+                                {unit.department_name}
+                            </span>
+                        )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                        {[unit.type_short_name, unit.plate_number].filter(Boolean).join(' · ') || '—'}
+                    </div>
                     {attachedHere && <div className="text-[11px] text-orange-600 font-medium">привязана к этому вызову</div>}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -319,24 +350,75 @@ const UnitCallControl = ({ unit, statuses, calls, canEdit, currentCallId, onRemo
             <div className="mt-2 grid gap-2 sm:grid-cols-3">
                 <div className="space-y-1">
                     <Label className="text-xs text-slate-500">Время выезда</Label>
-                    <Input type="datetime-local" value={dispatchAt} disabled={!canEdit || pending} onChange={(e) => setDispatchAt(e.target.value)} onFocus={() => { if (!dispatchAt && canEdit) setDispatchAt(nowLocalInput()); }} className="rounded-lg" />
+                    <Input type="datetime-local" value={dispatchAt} disabled={!canEdit || pending || lockDispatch} title={lockDispatch ? 'Время уже установлено. Изменять его может пользователь с правом «Повторное изменение времени».' : undefined} onChange={(e) => setDispatchAt(e.target.value)} onFocus={() => { if (!dispatchAt && canEdit && !lockDispatch) setDispatchAt(nowLocalInput()); }} className="rounded-lg" />
                 </div>
                 <div className="space-y-1">
-                    <Label className="text-xs text-slate-500">Время прибытия</Label>
-                    <Input type="datetime-local" value={arrivalAt} disabled={!canEdit || pending} onChange={(e) => setArrivalAt(e.target.value)} onFocus={() => { if (!arrivalAt && canEdit) setArrivalAt(nowLocalInput()); }} className={`rounded-lg ${arrivalInvalid ? 'border-red-400 ring-1 ring-red-300' : ''}`} />
+                    <Label className="text-xs text-slate-500">{canceled ? 'Время отбоя' : 'Время прибытия'}</Label>
+                    {canceled ? (
+                        <Input
+                            type="datetime-local"
+                            value={canceledAt}
+                            disabled={!canEdit || pending || lockCanceled}
+                            title={lockCanceled ? 'Время уже установлено. Изменять его может пользователь с правом «Повторное изменение времени».' : undefined}
+                            onChange={(e) => setCanceledAt(e.target.value)}
+                            onFocus={() => { if (!canceledAt && canEdit && !lockCanceled) setCanceledAt(nowLocalInput()); }}
+                            className={`rounded-lg ${cancelInvalid ? 'border-red-400 ring-1 ring-red-300' : ''}`}
+                        />
+                    ) : (
+                        <Input type="datetime-local" value={arrivalAt} disabled={!canEdit || pending || lockArrival} title={lockArrival ? 'Время уже установлено. Изменять его может пользователь с правом «Повторное изменение времени».' : undefined} onChange={(e) => setArrivalAt(e.target.value)} onFocus={() => { if (!arrivalAt && canEdit && !lockArrival) setArrivalAt(nowLocalInput()); }} className={`rounded-lg ${arrivalInvalid ? 'border-red-400 ring-1 ring-red-300' : ''}`} />
+                    )}
                 </div>
                 <div className="space-y-1">
                     <Label className="text-xs text-slate-500">Время возвращения</Label>
-                    <Input type="datetime-local" value={returnAt} disabled={!canEdit || pending} onChange={(e) => setReturnAt(e.target.value)} onFocus={() => { if (!returnAt && canEdit) setReturnAt(nowLocalInput()); }} className={`rounded-lg ${returnInvalid ? 'border-red-400 ring-1 ring-red-300' : ''}`} />
+                    <Input type="datetime-local" value={returnAt} disabled={!canEdit || pending || lockReturn} title={lockReturn ? 'Время уже установлено. Изменять его может пользователь с правом «Повторное изменение времени».' : undefined} onChange={(e) => setReturnAt(e.target.value)} onFocus={() => { if (!returnAt && canEdit && !lockReturn) setReturnAt(nowLocalInput()); }} className={`rounded-lg ${returnInvalid ? 'border-red-400 ring-1 ring-red-300' : ''}`} />
                 </div>
-                {durTxt && !datesInvalid && <div className="sm:col-span-3 text-xs text-emerald-600 font-medium">Время в дороге к м/в: {durTxt}</div>}
+                {!canceled && durTxt && !datesInvalid && <div className="sm:col-span-3 text-xs text-emerald-600 font-medium">Время в дороге к м/в: {durTxt}</div>}
                 {datesInvalid && <div className="sm:col-span-3 text-xs text-red-600">{datesError}</div>}
-                {canEdit && (
-                    <div className="sm:col-span-3 flex items-center gap-2 mt-1">
-                        <Button size="sm" onClick={() => onSubmitDates(unit, { dispatch_at: toIso(dispatchAt), arrival_at: toIso(arrivalAt), return_at: toIso(returnAt) })} disabled={pending || datesInvalid || !datesDirty} className="rounded-lg bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 disabled:opacity-50 disabled:cursor-not-allowed">
+                <div className="flex items-center mt-1">
+                    {canEdit ? (
+                        <Button size="sm" onClick={() => onSubmitDates(unit, buildDates())} disabled={pending || datesInvalid || !datesDirty} className="rounded-lg bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 disabled:opacity-50 disabled:cursor-not-allowed">
                             {pending ? 'Сохранение...' : 'Сохранить даты'}
                         </Button>
-                        {error && <span className="text-xs text-red-600">{error}</span>}
+                    ) : (
+                        <span className="hidden sm:block" aria-hidden="true" />
+                    )}
+                </div>
+                {(canEdit || canceled) && (
+                    <div className="flex items-center mt-1">
+                        {canEdit ? (
+                            <label
+                                className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-sm font-semibold cursor-pointer select-none transition-colors ${
+                                    canceled
+                                        ? 'border-orange-600 bg-orange-600 text-white shadow-sm'
+                                        : 'border-slate-300 bg-white text-slate-700 hover:border-orange-400 hover:bg-orange-50'
+                                }`}
+                                title="Техника отозвана и не доехала до места вызова"
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={canceled}
+                                    disabled={pending || lockCanceled}
+                                    onChange={(e) => {
+                                        const on = e.target.checked;
+                                        setCanceled(on);
+                                        if (on) setCanceledAt(canceledAt || nowLocalInput());
+                                        else setCanceledAt('');
+                                    }}
+                                    className="h-4 w-4 accent-orange-600"
+                                />
+                                Отбой
+                            </label>
+                        ) : (
+                            <span className="inline-flex items-center rounded-lg bg-orange-600 px-2.5 py-1 text-sm font-semibold text-white">
+                                Отбой
+                            </span>
+                        )}
+                    </div>
+                )}
+                {error && <div className="sm:col-span-3 text-xs text-red-600">{error}</div>}
+                {canEdit && anyTimeLocked && (
+                    <div className="sm:col-span-3 text-[11px] text-slate-400">
+                        Время уже установлено — изменение недоступно без права «Повторное изменение времени»
                     </div>
                 )}
             </div>
@@ -352,7 +434,30 @@ const UnitCallControl = ({ unit, statuses, calls, canEdit, currentCallId, onRemo
                 pending={pending}
                 error={error}
                 onSubmit={(p) => {
-                    onSubmitStatus({ ...p, unit_id: unit.unit_id, dispatch_at: toIso(dispatchAt), arrival_at: toIso(arrivalAt), return_at: toIso(returnAt) });
+                    const st = statuses.find((x) => x.id === p.status_id);
+                    // Авто-«Отбой»: статус «Отбой» по открытому вызову, к которому
+                    // привязывается именно эта техника (выбран этот вызов)
+                    const autoOtboy =
+                        st?.name === 'Отбой' &&
+                        p.call_id === currentCallId &&
+                        callStatus === 'processing';
+                    let nextCanceled = canceled;
+                    let nextCanceledAt = canceledAt;
+                    if (autoOtboy) {
+                        nextCanceled = true;
+                        if (!nextCanceledAt) nextCanceledAt = nowLocalInput();
+                        setCanceled(true);
+                        setCanceledAt(nextCanceledAt);
+                    }
+                    onSubmitStatus({
+                        ...p,
+                        unit_id: unit.unit_id,
+                        dispatch_at: toIso(dispatchAt),
+                        arrival_at: nextCanceled ? null : toIso(arrivalAt),
+                        return_at: toIso(returnAt),
+                        canceled_at: nextCanceled ? toIso(nextCanceledAt) : null,
+                        clear_canceled: !nextCanceled && !!baseCanceled,
+                    });
                     setDialogOpen(false);
                 }}
             />
@@ -367,7 +472,6 @@ const CallDetail = () => {
     const { has, isDeveloper } = usePermissions();
 
     const callQuery = useCall(id);
-    const munisQuery = useMunicipalities();
     const unitsQuery = useUnits();
     const unitStatusesQuery = useUnitStatuses();
     const availableCallsQuery = useAvailableCalls();
@@ -402,6 +506,12 @@ const CallDetail = () => {
     const catsQuery = useFireCategories();
     const causesQuery = useFireCauses();
     const nonAccQuery = useFireNonaccountReasons();
+    // Справочник средств пожаротушения (редактируется в «Справочники → Средства пожаротушения»)
+    const fireMeansQuery = useFireExtinguishingMeans();
+    const fireMeansDict = useMemo(
+        () => (Array.isArray(fireMeansQuery.data) ? fireMeansQuery.data : []),
+        [fireMeansQuery.data]
+    );
 
     const updateCall = useUpdateCall();
     const deleteCall = useDeleteCall();
@@ -418,6 +528,9 @@ const CallDetail = () => {
     const objectTemplatesQuery = useObjectTemplates();
     const createObjectTemplate = useCreateObjectTemplate();
     const deleteObjectTemplate = useDeleteObjectTemplate();
+    const rtpPositionsQuery = useRtpPositionTemplates();
+    const createRtpPositionTemplate = useCreateRtpPositionTemplate();
+    const deleteRtpPositionTemplate = useDeleteRtpPositionTemplate();
     // История редактирования — грузим только когда открыт диалог
     const historyQuery = useCallHistory(id, historyOpen);
     const historyRows = Array.isArray(historyQuery.data) ? historyQuery.data : [];
@@ -444,6 +557,12 @@ const CallDetail = () => {
     const canEditIdentity = has('calls.edit_identity') && callStatus !== 'deleted';
     // Право изменения установленной даты закрытия вызова
     const canEditCloseDate = has('calls.edit_close_date');
+    // Право повторного изменения уже установленного времени (поля карточки и техника)
+    const canEditSetTimes = has('calls.edit_set_times');
+    // Право удаления техники из вызова (по умолчанию у диспетчеров отключено)
+    const canRemoveUnit = canEdit && has('calls.remove_units');
+    // Право закрытия вызова
+    const canCloseCall = has('calls.close');
 
     // ---------- Форма (локальное редактирование) ----------
     const [formData, setFormData] = useState(EMPTY_FORM);
@@ -613,7 +732,6 @@ const CallDetail = () => {
         const payload = {
             type: formData.type || 'Пожар',
             rank: formData.rank || '',
-            municipality_id: formData.municipality_id ? formData.municipality_id : null,
             address: formData.address || '',
             description: formData.description || '',
             area_type: formData.area_type || 'urban',
@@ -632,11 +750,6 @@ const CallDetail = () => {
         payload.dtp_circumstances = formData.dtp_circumstances || '';
         payload.dtp_vehicle_marks = formData.dtp_vehicle_marks || [];
         payload.dtp_work_description = formData.dtp_work_description || '';
-        payload.involved_other_means = (formData.involved_other_means || []).map((row) => ({
-            uid: row.uid || null,
-            name: row.name || '',
-            count: row.count === '' || row.count == null ? 0 : Number(row.count) || 0,
-        }));
         payload.fire_leaders = (formData.fire_leaders || []).map((row) => ({
             fio: row.fio || '',
             position: row.position || '',
@@ -757,6 +870,8 @@ const CallDetail = () => {
                     call_id: call.id,
                     dispatch_at: dates.dispatch_at,
                     arrival_at: dates.arrival_at,
+                    canceled_at: dates.canceled_at,
+                    clear_canceled: !!dates.clear_canceled,
                     return_at: dates.return_at,
                     add_event: false,
                 },
@@ -787,7 +902,7 @@ const CallDetail = () => {
         );
     };
     const confirmRemoveUnit = () => {
-        if (!unitToRemove) return;
+        if (!unitToRemove || !canRemoveUnit) return;
         const next = [...attachedIds].filter((x) => x !== unitToRemove);
         setUnits.mutate({ id, unitIds: next });
         setUnitToRemove(null);
@@ -798,10 +913,9 @@ const CallDetail = () => {
     const [eventAt, setEventAt] = useState(nowLocalInput());
     const [eventText, setEventText] = useState('');
     const [eventToDelete, setEventToDelete] = useState(null);
-    // Привлечённые технические средства других ведомств
-    const [otherMeansName, setOtherMeansName] = useState('');
-    const [pendingOtherMeanDelete, setPendingOtherMeanDelete] = useState(null);
     const [leaderToDelete, setLeaderToDelete] = useState(null);
+    // Открытый список предустановленных должностей РТП (индекс строки или null)
+    const [leaderPosOpen, setLeaderPosOpen] = useState(null);
     // Подтверждение удаления средства пожаротушения
     const [fireMeansToDelete, setFireMeansToDelete] = useState(null);
     // Подтверждение удаления звена ГДЗС
@@ -920,6 +1034,52 @@ const CallDetail = () => {
         });
     };
 
+    // ---------- Справочник должностей РТП (как значения поля «Объект») ----------
+    const rtpPositionTemplates = Array.isArray(rtpPositionsQuery.data) ? rtpPositionsQuery.data : [];
+    const canManageGlobalRtpPositions = isDeveloper || has('calls.manage_rtp_positions');
+    const [newRtpPositionName, setNewRtpPositionName] = useState('');
+    const [newRtpPositionScope, setNewRtpPositionScope] = useState('personal');
+    const [rtpPositionToDelete, setRtpPositionToDelete] = useState(null);
+
+    const canDeleteRtpPosition = (tpl) =>
+        tpl.scope === 'global'
+            ? canManageGlobalRtpPositions
+            : canManageGlobalRtpPositions || String(tpl.created_by) === String(user?.id);
+
+    // Должность с таким же текстом уже есть в списке — добавлять нельзя.
+    const rtpPositionExists =
+        !!newRtpPositionName.trim() &&
+        rtpPositionTemplates.some(
+            (tpl) =>
+                String(tpl.name || '').trim().toLowerCase() ===
+                newRtpPositionName.trim().toLowerCase()
+        );
+
+    const submitNewRtpPosition = () => {
+        const name = newRtpPositionName.trim();
+        if (!name || createRtpPositionTemplate.isPending) return;
+        createRtpPositionTemplate.mutate(
+            { name, scope: newRtpPositionScope },
+            {
+                onSuccess: () => {
+                    setNewRtpPositionName('');
+                    setNewRtpPositionScope('personal');
+                },
+                onError: (e) =>
+                    setFormError(e?.response?.data?.error || 'Не удалось сохранить должность'),
+            }
+        );
+    };
+
+    const confirmDeleteRtpPosition = () => {
+        const { id } = rtpPositionToDelete || {};
+        if (typeof id !== 'string' || !id || deleteRtpPositionTemplate.isPending) return;
+        deleteRtpPositionTemplate.mutate(id, {
+            onSuccess: () => setRtpPositionToDelete(null),
+            onError: () => setRtpPositionToDelete(null),
+        });
+    };
+
     // ---------- Уход со страницы с несохранёнными данными ----------
     const blocker = useBlocker(
         ({ currentLocation, nextLocation }) =>
@@ -960,13 +1120,9 @@ const CallDetail = () => {
     }
 
     const statusMeta = CALL_STATUS_META[call.status] || { label: call.status, badge: 'bg-slate-500 dark:bg-slate-500/40' };
-    const transitions = CALL_STATUS_TRANSITIONS[call.status] || [];
-
-    const munisList = Array.isArray(munisQuery.data) ? munisQuery.data : (munisQuery.data?.data || []);
-    const municipalityOptions = munisList.map((m) => ({ value: m.id, label: m.name, extra: m.department_name || '' }));
-    if (call.municipality_id && !municipalityOptions.some((o) => o.value === call.municipality_id)) {
-        municipalityOptions.unshift({ value: call.municipality_id, label: call.municipality_name || 'Текущий округ', extra: 'Текущий округ' });
-    }
+    const transitions = (CALL_STATUS_TRANSITIONS[call.status] || []).filter(
+        (t) => t.value !== 'closed' || canCloseCall
+    );
 
     const isFire = FIRE_TYPES.includes(formData.type);
     const isDtp = formData.type === 'ДТП';
@@ -974,42 +1130,6 @@ const CallDetail = () => {
     const evacTotal = Number(formData.victims_evacuated_total);
     const evacChildren = Number(formData.victims_evacuated_children);
     const evacInvalid = !isNaN(evacTotal) && !isNaN(evacChildren) && evacTotal > 0 && evacChildren > evacTotal;
-
-    // ---------- Привлечённые технические средства других ведомств ----------
-    const otherMeansRows = Array.isArray(formData.involved_other_means)
-        ? formData.involved_other_means
-        : [];
-    const otherMeanKey = (row) => (row?.uid ? `u${row.uid}` : `n${row?.name || ''}`);
-
-    const setOtherMeanName = (key, name) => {
-        setField('involved_other_means', otherMeansRows.map((r) =>
-            otherMeanKey(r) === key ? { ...r, name } : r
-        ));
-    };
-    const setOtherMeanCount = (key, val) => {
-        const valNum = val === '' || val == null ? 0 : Number(val);
-        setField('involved_other_means', otherMeansRows.map((r) =>
-            otherMeanKey(r) === key ? { ...r, count: isNaN(valNum) ? 0 : valNum } : r
-        ));
-    };
-    const addOtherMean = () => {
-        const name = (otherMeansName || '').trim();
-        if (!name) return;
-        // Уникальный ключ, который переживает сохранение/перезагрузку
-        const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-        setField('involved_other_means', [...otherMeansRows, { uid, name, count: 1 }]);
-        setOtherMeansName('');
-    };
-    const confirmRemoveOtherMean = () => {
-        if (!pendingOtherMeanDelete) return;
-        setField('involved_other_means', otherMeansRows.filter((r) => otherMeanKey(r) !== pendingOtherMeanDelete));
-        setPendingOtherMeanDelete(null);
-    };
-    const otherMeanDisplayName = (key) => {
-        const row = otherMeansRows.find((r) => otherMeanKey(r) === key);
-        return row?.name || 'Без наименования';
-    };
-    const totalOtherMeans = otherMeansRows.reduce((sum, r) => sum + (Number(r.count) || 0), 0);
 
     // ---------- Руководители тушения пожара (РТП) ----------
     const fireLeaders = Array.isArray(formData.fire_leaders) ? formData.fire_leaders : [];
@@ -1041,17 +1161,21 @@ const CallDetail = () => {
     const totalGdzsPeople = gdzsUnits.reduce((sum, r) => sum + (Number(r.people) || 0), 0);
     const totalGdzsMinutes = gdzsUnits.reduce((sum, r) => sum + (Number(r.minutes) || 0), 0);
 
-    // ---------- Средства пожаротушения ----------
+    // ---------- Средства пожаротушения (справочник из БД) ----------
     const meansRows = Array.isArray(formData.fire_extinguishing_means) ? formData.fire_extinguishing_means : [];
-    const addFireMeans = (pId) => {
-        const p = FIRE_MEANS_PRESETS.find((x) => x.id === pId);
-        if (!p) return;
-        // Одно и то же средство нельзя добавить повторно (кроме «Иные»)
-        if (p.label !== 'Иные' && meansRows.some((r) => r.name === p.label)) return;
+    const fireMeanDef = (name) => fireMeansDict.find((m) => m.name === name) || null;
+    const addFireMeans = (name) => {
+        const def = fireMeanDef(name);
+        if (!def) return;
+        // Одно и то же средство нельзя добавить повторно, если у него нет свободного текста
+        if (!def.has_text && meansRows.some((r) => r.name === def.name)) return;
         // Уникальный ключ, который переживает сохранение/перезагрузку
         const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
         setField('fire_extinguishing_means', [...meansRows, {
-            uid, name: p.label, qty: p.qty ? 1 : null, text: p.text ? '' : null,
+            uid,
+            name: def.name,
+            qty: def.has_qty ? 1 : null,
+            text: def.has_text ? '' : null,
         }]);
     };
     const setFireMeans = (idx, field, value) => {
@@ -1066,11 +1190,11 @@ const CallDetail = () => {
         const row = meansRows.find((r) => r.uid === uid);
         return row ? (row.name || 'Средство') : 'Средство';
     };
-    // Пресеты, доступные для добавления: уже добавленные скрываем (кроме «Иные»)
+    // Доступные для добавления: уже добавленные скрываем (кроме средств со свободным текстом)
     const addedMeansNames = new Set(meansRows.map((r) => r.name));
-    const meansSelectOptions = FIRE_MEANS_PRESETS
-        .filter((p) => p.label === 'Иные' || !addedMeansNames.has(p.label))
-        .map((p) => ({ value: p.id, label: p.label, search: p.label.toLowerCase() }));
+    const meansSelectOptions = fireMeansDict
+        .filter((m) => m.has_text || !addedMeansNames.has(m.name))
+        .map((m) => ({ value: m.name, label: m.name, search: m.name.toLowerCase() }));
 
     return (
         <div className="space-y-4">
@@ -1267,7 +1391,9 @@ const CallDetail = () => {
                                 calls={availableCallsRows}
                                 canEdit={canEdit}
                                 currentCallId={call.id}
-                                onRemove={canEdit ? () => setUnitToRemove(u.unit_id) : null}
+                                callStatus={call.status}
+                                canEditSetTimes={canEditSetTimes}
+                                onRemove={canRemoveUnit ? () => setUnitToRemove(u.unit_id) : null}
                                 onSubmitStatus={handleApplyUnitStatus}
                                 onSubmitDates={handleApplyUnitDates}
                                 pending={changeUnitStatus.isPending}
@@ -1399,13 +1525,7 @@ const CallDetail = () => {
                                     )}
                                 </div>
                             </div>
-                            <DateTimeField id="message_received_at" label="Время получения сообщения" value={formData.message_received_at} onChange={(v) => setField('message_received_at', v)} disabled={!canEdit} onFocusSetNow={() => setFieldNow('message_received_at')} />
-                            <div className="space-y-2">
-                                <Label>Муниципальный / городской округ</Label>
-                                <SearchableSelect options={municipalityOptions} value={formData.municipality_id || ''} onChange={(v) => setField('municipality_id', v)} placeholder="Выберите округ..." emptyText="Нет доступных округов" disabled={!canEdit} renderOption={(o) => (
-                                    <div className="flex flex-col min-w-0"><span className="text-sm truncate">{o.label}</span>{o.extra && <span className="text-[11px] text-slate-400 truncate">{o.extra}</span>}</div>
-                                )} />
-                            </div>
+                            <DateTimeField id="message_received_at" label="Время получения сообщения" value={formData.message_received_at} onChange={(v) => setField('message_received_at', v)} disabled={!canEdit} locked={!canEditSetTimes && !!call?.message_received_at} onFocusSetNow={() => setFieldNow('message_received_at')} />
                             <div className="space-y-2 sm:col-span-2">
                                 <Label htmlFor="address">Адрес места происшествия</Label>
                                 <div className="flex items-center gap-2">
@@ -1432,72 +1552,10 @@ const CallDetail = () => {
                                     )}
                                 </div>
                             </div>
-                            <DateTimeField id="dispatch_at" label="Время высылки сил и средств" value={formData.dispatch_at} onChange={(v) => setField('dispatch_at', v)} disabled={!canEdit} onFocusSetNow={() => setFieldNow('dispatch_at')} />
-                            <DateTimeField id="arrival_at" label="Время прибытия" value={formData.arrival_at} onChange={(v) => setField('arrival_at', v)} disabled={!canEdit} onFocusSetNow={() => setFieldNow('arrival_at')} />
                         </div>
                         <div className="space-y-2 mt-3">
                             <Label htmlFor="description">Описание</Label>
                             <Textarea id="description" rows={4} placeholder="Описание вызова..." value={formData.description} onChange={(e) => setField('description', e.target.value)} disabled={!canEdit} className="rounded-lg" />
-                        </div>
-                    </div>
-                    {/* Привлечённые технические средства других ведомств */}
-                    <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
-                        <h2 className="text-base font-semibold text-slate-700 mb-3">Привлечённые технические средства других ведомств</h2>
-                        <div className="space-y-2">
-                            {otherMeansRows.length === 0 && !canEdit && (
-                                <p className="text-sm text-slate-400">Средства других ведомств не привлекались</p>
-                            )}
-                            {otherMeansRows.map((row) => (
-                                <div key={otherMeanKey(row)} className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2">
-                                    <Input
-                                        value={row.name || ''}
-                                        disabled={!canEdit}
-                                        onChange={(e) => setOtherMeanName(otherMeanKey(row), e.target.value)}
-                                        placeholder="Наименование (например, Скорая помощь)"
-                                        className="flex-1 min-w-0 rounded-lg"
-                                    />
-                                    <div className="flex items-center gap-2 shrink-0">
-                                        <Label className="text-xs text-slate-500 whitespace-nowrap">Кол-во</Label>
-                                        <Input
-                                            type="number"
-                                            min="0"
-                                            value={row.count ?? 0}
-                                            disabled={!canEdit}
-                                            onChange={(e) => setOtherMeanCount(otherMeanKey(row), e.target.value)}
-                                            className="w-24 rounded-lg"
-                                        />
-                                        {canEdit && (
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => setPendingOtherMeanDelete(otherMeanKey(row))}
-                                                className="h-7 w-7 p-0 text-red-500 hover:text-red-700"
-                                                title="Удалить"
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
-                                        )}
-                                    </div>
-                                </div>
-                            ))}
-                            {canEdit && (
-                                <div className="flex items-center gap-2">
-                                    <Input
-                                        value={otherMeansName}
-                                        onChange={(e) => setOtherMeansName(e.target.value)}
-                                        onKeyDown={(e) => { if (e.key === 'Enter') addOtherMean(); }}
-                                        placeholder="Произвольное наименование..."
-                                        className="flex-1 rounded-lg"
-                                    />
-                                    <Button type="button" onClick={addOtherMean} disabled={!otherMeansName.trim()} className="rounded-lg" title="Добавить средство другого ведомства">
-                                        <Plus className="h-4 w-4 mr-1" /> Добавить
-                                    </Button>
-                                </div>
-                            )}
-                            <div className="flex items-center justify-between rounded-lg bg-orange-50 border border-orange-200 px-3 py-2 mt-1">
-                                <span className="text-sm font-medium text-slate-700">Общее количество средств других ведомств</span>
-                                <span className="text-base font-bold text-orange-700">{totalOtherMeans}</span>
-                            </div>
                         </div>
                     </div>
 
@@ -1521,13 +1579,114 @@ const CallDetail = () => {
                                             placeholder="ФИО"
                                             className="flex-1 min-w-0 rounded-lg"
                                         />
-                                        <Input
-                                            value={row.position || ''}
-                                            disabled={!canEdit}
-                                            onChange={(e) => setFireLeader(idx, 'position', e.target.value)}
-                                            placeholder="Должность"
-                                            className="flex-1 min-w-0 rounded-lg"
-                                        />
+                                        <div className="relative flex-1 min-w-0">
+                                            <div className="flex items-center gap-1.5">
+                                                <Input
+                                                    value={row.position || ''}
+                                                    disabled={!canEdit}
+                                                    autoComplete="off"
+                                                    autoCorrect="off"
+                                                    spellCheck={false}
+                                                    onChange={(e) => setFireLeader(idx, 'position', e.target.value)}
+                                                    onBlur={() => {
+                                                        const raw = row.position || '';
+                                                        const trimmed = raw.trim();
+                                                        if (trimmed !== raw) setFireLeader(idx, 'position', trimmed);
+                                                    }}
+                                                    placeholder="Выберите из списка или введите своё"
+                                                    className="flex-1 min-w-0 rounded-lg"
+                                                />
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    disabled={!canEdit}
+                                                    onClick={() => setLeaderPosOpen((v) => (v === idx ? null : idx))}
+                                                    title="Предустановленные должности"
+                                                    className="h-9 w-9 shrink-0 p-0 rounded-lg"
+                                                >
+                                                    <ChevronDown className={`h-4 w-4 transition-transform ${leaderPosOpen === idx ? 'rotate-180' : ''}`} />
+                                                </Button>
+                                            </div>
+                                            {leaderPosOpen === idx && (
+                                                <div className="absolute left-0 right-0 z-30 mt-1 rounded-lg border border-slate-200 bg-white shadow-lg">
+                                                    <div className="max-h-60 overflow-y-auto p-1">
+                                                        {rtpPositionTemplates.length === 0 && (
+                                                            <p className="px-2 py-1 text-xs text-slate-400">Пока нет доступных значений.</p>
+                                                        )}
+                                                        {rtpPositionTemplates.map((tpl) => (
+                                                            <div key={tpl.id} className="flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-slate-100">
+                                                                {tpl.scope === 'global' && (
+                                                                    <span className="shrink-0 text-sky-500" title="Доступно всем">
+                                                                        <Globe className="h-3 w-3" />
+                                                                    </span>
+                                                                )}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setFireLeader(idx, 'position', tpl.name);
+                                                                        setLeaderPosOpen(null);
+                                                                    }}
+                                                                    className="flex-1 min-w-0 text-left text-sm truncate hover:text-orange-600"
+                                                                    title="Подставить должность"
+                                                                >
+                                                                    {tpl.name}
+                                                                </button>
+                                                                {canDeleteRtpPosition(tpl) && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setRtpPositionToDelete(tpl)}
+                                                                        className="h-5 w-5 shrink-0 text-red-500 hover:text-red-700"
+                                                                        title="Удалить значение"
+                                                                    >
+                                                                        <Trash2 className="h-3.5 w-3.5" />
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                    {canEdit && (
+                                                        <div className="border-t border-slate-200 p-2 space-y-1.5">
+                                                            <Input
+                                                                value={newRtpPositionName}
+                                                                autoComplete="off"
+                                                                autoCorrect="off"
+                                                                spellCheck={false}
+                                                                onChange={(e) => setNewRtpPositionName(e.target.value)}
+                                                                onKeyDown={(e) => { if (e.key === 'Enter') submitNewRtpPosition(); }}
+                                                                placeholder="Новая должность..."
+                                                                className="w-full rounded-lg"
+                                                            />
+                                                            <div className="flex items-center gap-1.5">
+                                                                {canManageGlobalRtpPositions && (
+                                                                    <NativeSelect
+                                                                        value={newRtpPositionScope}
+                                                                        onChange={(e) => setNewRtpPositionScope(e.target.value)}
+                                                                        className="flex-1 rounded-lg"
+                                                                    >
+                                                                        <NativeSelectOption value="personal">Для себя</NativeSelectOption>
+                                                                        <NativeSelectOption value="global">Для всех</NativeSelectOption>
+                                                                    </NativeSelect>
+                                                                )}
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    onClick={submitNewRtpPosition}
+                                                                    disabled={createRtpPositionTemplate.isPending || !newRtpPositionName.trim() || rtpPositionExists}
+                                                                    title={rtpPositionExists ? 'Такая должность уже есть в списке' : undefined}
+                                                                    className="flex-1 whitespace-nowrap rounded-lg"
+                                                                >
+                                                                    <Plus className="h-3.5 w-3.5 mr-1" />Добавить
+                                                                </Button>
+                                                            </div>
+                                                            {rtpPositionExists && (
+                                                                <p className="text-[11px] text-amber-600">Такая должность уже есть в списке</p>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
                                         {canEdit && (
                                             <Button
                                                 variant="ghost"
@@ -1653,12 +1812,12 @@ const CallDetail = () => {
                                         {CALL_RANKS.map((r) => <NativeSelectOption key={r} value={r}>{r}</NativeSelectOption>)}
                                     </NativeSelect>
                                 </div>
-                                <DateTimeField id="first_barrel_at" label="Подача 1-го ствола" value={formData.first_barrel_at} onChange={(v) => setField('first_barrel_at', v)} disabled={!canEdit} onFocusSetNow={() => setFieldNow('first_barrel_at')} />
+                                <DateTimeField id="first_barrel_at" label="Подача 1-го ствола" value={formData.first_barrel_at} onChange={(v) => setField('first_barrel_at', v)} disabled={!canEdit} locked={!canEditSetTimes && !!call?.first_barrel_at} onFocusSetNow={() => setFieldNow('first_barrel_at')} />
                             </div>
                             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 mt-3">
-                                <DateTimeField id="localization_at" label="Локализация пожара" value={formData.localization_at} onChange={(v) => setField('localization_at', v)} disabled={!canEdit} onFocusSetNow={() => setFieldNow('localization_at')} />
-                                <DateTimeField id="open_fire_eliminated_at" label="Ликвидация открытого горения" value={formData.open_fire_eliminated_at} onChange={(v) => setField('open_fire_eliminated_at', v)} disabled={!canEdit} onFocusSetNow={() => setFieldNow('open_fire_eliminated_at')} />
-                                <DateTimeField id="fire_eliminated_at" label="Ликвидация пожара" value={formData.fire_eliminated_at} onChange={(v) => setField('fire_eliminated_at', v)} disabled={!canEdit} onFocusSetNow={() => setFieldNow('fire_eliminated_at')} />
+                                <DateTimeField id="localization_at" label="Локализация пожара" value={formData.localization_at} onChange={(v) => setField('localization_at', v)} disabled={!canEdit} locked={!canEditSetTimes && !!call?.localization_at} onFocusSetNow={() => setFieldNow('localization_at')} />
+                                <DateTimeField id="open_fire_eliminated_at" label="Ликвидация открытого горения" value={formData.open_fire_eliminated_at} onChange={(v) => setField('open_fire_eliminated_at', v)} disabled={!canEdit} locked={!canEditSetTimes && !!call?.open_fire_eliminated_at} onFocusSetNow={() => setFieldNow('open_fire_eliminated_at')} />
+                                <DateTimeField id="fire_eliminated_at" label="Ликвидация пожара" value={formData.fire_eliminated_at} onChange={(v) => setField('fire_eliminated_at', v)} disabled={!canEdit} locked={!canEditSetTimes && !!call?.fire_eliminated_at} onFocusSetNow={() => setFieldNow('fire_eliminated_at')} />
                             </div>
                         </div>
                     )}
@@ -1672,17 +1831,17 @@ const CallDetail = () => {
                                     <p className="text-sm text-slate-400">Средства не указаны</p>
                                 )}
                                 {meansRows.map((row, idx) => {
-                                    const def = FIRE_MEANS_PRESETS.find((p) => p.label === row.name) || null;
+                                    const def = fireMeanDef(row.name);
                                     return (
                                         <div key={row.uid || idx} className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2">
                                             <span className="flex-1 min-w-0 text-sm text-slate-700 truncate block">{row.name || '—'}</span>
-                                            {def?.qty ? (
+                                            {def?.has_qty ? (
                                                 canEdit ? (
                                                     <Input type="number" min="0" value={row.qty ?? ''} onChange={(e) => setFireMeans(idx, 'qty', e.target.value)} className="w-24 rounded-lg" />
                                                 ) : (
                                                     <span className="text-sm text-slate-700 shrink-0">{(row.qty == null || row.qty === '') ? '' : `${row.qty} шт.`}</span>
                                                 )
-                                            ) : def?.text ? (
+                                            ) : def?.has_text ? (
                                                 canEdit ? (
                                                     <Input value={row.text || ''} onChange={(e) => setFireMeans(idx, 'text', e.target.value)} placeholder="Что за средство..." className="flex-1 min-w-0 rounded-lg" />
                                                 ) : (
@@ -1904,27 +2063,6 @@ const CallDetail = () => {
                     </div>
                 </div>
             </div>
-
-            {/* Подтверждение удаления средства другого ведомства */}
-            <AlertDialog open={!!pendingOtherMeanDelete} onOpenChange={(o) => { if (!o) setPendingOtherMeanDelete(null); }}>
-                <AlertDialogContent className="rounded-2xl">
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>Удаление технического средства</AlertDialogTitle>
-                        <AlertDialogDescription>
-                            Вы уверены, что хотите удалить «{pendingOtherMeanDelete ? otherMeanDisplayName(pendingOtherMeanDelete) : ''}» из привлечённых технических средств других ведомств? Это действие нельзя отменить.
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel className="rounded-lg">Отмена</AlertDialogCancel>
-                        <AlertDialogAction
-                            onClick={confirmRemoveOtherMean}
-                            className="bg-red-600 hover:bg-red-700 rounded-lg"
-                        >
-                            Удалить
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
 
             {/* Подтверждение удаления руководителя тушения пожара */}
             <AlertDialog open={leaderToDelete != null} onOpenChange={(o) => { if (!o) setLeaderToDelete(null); }}>
@@ -2234,6 +2372,24 @@ const CallDetail = () => {
                     <AlertDialogFooter>
                         <AlertDialogCancel className="rounded-lg">Отмена</AlertDialogCancel>
                         <AlertDialogAction onClick={confirmDeleteObject} className="bg-red-600 hover:bg-red-700 rounded-lg">Удалить</AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+
+            {/* Подтверждение удаления должности из справочника РТП */}
+            <AlertDialog open={!!rtpPositionToDelete} onOpenChange={(o) => { if (!o) setRtpPositionToDelete(null); }}>
+                <AlertDialogContent className="rounded-2xl">
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Удалить должность</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            {rtpPositionToDelete
+                                ? `Удалить должность «${rtpPositionToDelete.name}» из списка? Это действие нельзя отменить.`
+                                : 'Удалить эту должность из списка? Это действие нельзя отменить.'}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel className="rounded-lg">Отмена</AlertDialogCancel>
+                        <AlertDialogAction onClick={confirmDeleteRtpPosition} className="bg-red-600 hover:bg-red-700 rounded-lg">Удалить</AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
