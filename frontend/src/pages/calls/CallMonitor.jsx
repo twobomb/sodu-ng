@@ -30,12 +30,12 @@ import {
 } from '../../lib/callNotificationSound';
 
 const MONITOR_FIELDS = [
-    'address', 'message_received_at', 'dispatch_at', 'arrival_at',
+    'address', 'message_received_at',
     'description', 'localization_at', 'open_fire_eliminated_at',
     'fire_eliminated_at', 'first_barrel_at', 'fire_category_name', 'fire_cause_name',
     'fire_cause_other', 'not_accounted_reason_name', 'type', 'rank',
-    'municipality_name', 'area_type', 'fire_leaders',
-    'object_name', 'gdzs_used', 'gdzs_units',
+    'area_type', 'fire_leaders',
+    'object_name', 'gdzs_used', 'gdzs_units', 'fire_extinguishing_means',
 ];
 
 // Подпись значения для сравнения «было/стало». Массивы и объекты (jsonb-поля
@@ -110,12 +110,6 @@ const CallPanelHeader = ({ call }) => {
             </button>
             <Badge variant="outline">{call.type || '—'}</Badge>
             {call.rank && <Badge variant="outline" className="text-xs">{call.rank}</Badge>}
-            {call.municipality_name && (
-                <span className="inline-flex items-center gap-1 text-slate-500 text-xs">
-                    <MapPin className="h-3 w-3 text-slate-400" />
-                    {call.municipality_name}
-                </span>
-            )}
         </div>
     );
 };
@@ -124,11 +118,8 @@ const CallPanelHeader = ({ call }) => {
 const CallInfo = ({ call, f = () => false }) => (
     <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-1 text-xs border-b border-slate-100 pb-2">
         <Info label="Получено" value={fmt(call.message_received_at)} highlight={f('message_received_at')} />
-        <Info label="Высылка" value={fmt(call.dispatch_at)} highlight={f('dispatch_at')} />
-        <Info label="Прибытие" value={fmt(call.arrival_at)} highlight={f('arrival_at')} />
         <Info label="Адрес" value={call.address || '—'} highlight={f('address')} />
         <Info label="Объект" value={call.object_name || '—'} highlight={f('object_name')} />
-        <Info label="Округ" value={call.municipality_name || '—'} highlight={f('municipality_name')} />
     </div>
 );
 
@@ -221,6 +212,42 @@ const CallGdzs = ({ call, f = () => false }) => {
 };
 
 
+
+// Средства пожаротушения — компактный блок для мониторинга (только «пожарные» типы)
+const CallFireMeans = ({ call, f = () => false }) => {
+    const rows = Array.isArray(call.fire_extinguishing_means) ? call.fire_extinguishing_means : [];
+    const items = [];
+    for (const r of rows) {
+        const name = String(r?.name || '').trim();
+        if (name === 'Иные') {
+            const t = String(r?.text || '').trim();
+            if (t) items.push(t);
+        } else if (name) {
+            const qty = r?.qty;
+            items.push(qty == null || qty === '' ? name : `${name} — ${qty}`);
+        }
+    }
+    return (
+        <div className={`rounded-lg border border-slate-200 bg-white/60 p-2 ${
+            f('fire_extinguishing_means') ? 'ring-2 ring-amber-400 animate-pulse' : ''
+        }`}>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                Средства пожаротушения
+            </div>
+            {!items.length ? (
+                <div className="text-xs text-slate-400 italic mt-1">Не указаны</div>
+            ) : (
+                <div className="mt-1 space-y-0.5">
+                    {items.map((text, idx) => (
+                        <div key={idx} className="text-xs text-slate-700 break-words">
+                            {text}
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+};
 
 const CallMonitor = () => {
     const { has } = usePermissions();
@@ -432,14 +459,18 @@ const CallMonitor = () => {
                                                     <div key={unit.unit_id} className="flex items-center gap-2 text-sm">
                                                         <span className="font-medium text-slate-800 truncate">{unit.unit_name}</span>
                                                         {unit.department_name && (
-                                                            <span className="text-xs text-slate-400 truncate">{unit.department_name}</span>
+                                                            <span className="text-xs font-semibold text-slate-800 bg-slate-100 rounded px-1.5 py-0.5 truncate">
+                                                                {unit.department_name}
+                                                            </span>
                                                         )}
-                                                        {(unit.dispatch_at || unit.arrival_at || unit.return_at) && (
+                                                        {(unit.dispatch_at || unit.arrival_at || unit.canceled_at || unit.return_at) && (
                                                             <span className="text-[10px] text-slate-500 whitespace-nowrap">
-                                                                {unit.dispatch_at ? `Выезд ${fmt(unit.dispatch_at)}` : ''}
-                                                                {unit.dispatch_at && unit.arrival_at ? ' · ' : ''}
-                                                                {unit.arrival_at ? `Приб. ${fmt(unit.arrival_at)}` : ''}
-                                                                {unit.return_at ? ` · Возвр. ${fmt(unit.return_at)}` : ''}
+                                                                {[
+                                                                    unit.dispatch_at && `Выезд ${fmt(unit.dispatch_at)}`,
+                                                                    unit.arrival_at && `Приб. ${fmt(unit.arrival_at)}`,
+                                                                    unit.canceled_at && `Отбой ${fmt(unit.canceled_at)}`,
+                                                                    unit.return_at && `Возвр. ${fmt(unit.return_at)}`,
+                                                                ].filter(Boolean).join(' · ')}
                                                             </span>
                                                         )}
                                                         {canChangeStatus ? (
@@ -462,7 +493,10 @@ const CallMonitor = () => {
                                             </div>
                                         )}
                                         {FIRE_TYPES.includes(call.type) && (
-                                            <CallFireLeaders call={call} f={f} />
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                <CallFireLeaders call={call} f={f} />
+                                                <CallFireMeans call={call} f={f} />
+                                            </div>
                                         )}
                                         {FIRE_TYPES.includes(call.type) && call.gdzs_used && (
                                             <CallGdzs call={call} f={f} />
