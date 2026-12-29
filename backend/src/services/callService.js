@@ -1,7 +1,7 @@
 const pool = require('../db/pool');
 const { v4: uuidv4 } = require('uuid');
 const { decorateCall, NEW_CALL_CODE, DEFAULT_COLOR } = require('../utils/callIdentity');
-const { CALL_TYPES, CALL_RANKS, CALL_STATUSES, CALL_STATUS_DELETED } = require('../config/callEnums');
+const { CALL_RANKS, CALL_STATUSES, CALL_STATUS_DELETED } = require('../config/callEnums');
 const { buildSampleWhere } = require('./callQueryBuilder');
 
 // ============================================================
@@ -28,6 +28,8 @@ const SELECT_CALL_BASE = `
   c.objects,
   u.username AS creator_username,
   c.number, c.call_code, c.color,
+  ct.is_false AS is_false_call,
+  ct.blocks AS type_blocks,
   d.name AS department_name,
   m.name AS municipality_name,
   fc.name AS fire_category_name, fc.code AS fire_category_code,
@@ -38,6 +40,7 @@ const SELECT_CALL_BASE = `
 const FROM_CALL_BASE = `
   FROM calls c
   LEFT JOIN users u ON c.created_by = u.id
+  LEFT JOIN call_types ct ON ct.name = c.type
   LEFT JOIN departments d ON c.department_id = d.id
   LEFT JOIN municipalities m ON d.municipality_id = m.id
   LEFT JOIN fire_categories fc ON c.fire_category_id = fc.id
@@ -59,8 +62,8 @@ const getUserDepartmentIds = async (userId) => {
 const getCallUnits = async (callId) => {
     const res = await pool.query(
         `SELECT cu.unit_id, cu.dispatch_at, cu.arrival_at, cu.canceled_at, cu.return_at, u.name AS unit_name, u.plate_number, u.department_id,
-                     u.status_id, u.call_id,
-                     d.name AS department_name, t.short_name AS type_short_name,
+                     u.status_id, u.call_id, u.squad_number,
+                     d.name AS department_name, t.short_name AS type_short_name, t.name AS type_name,
                      st.name AS unit_status_name, st.color AS unit_status_color, st.group_kind AS unit_status_group_kind
          FROM call_units cu
          LEFT JOIN units u ON cu.unit_id = u.id
@@ -170,7 +173,7 @@ const getCalls = async (filters = {}, opts = {}) => {
     }
     if (filters.search) {
         conds.push(
-            `(c.address ILIKE $${i} OR m.name ILIKE $${i} OR c.description ILIKE $${i} OR c.call_code ILIKE $${i})`
+            `(c.address ILIKE $${i} OR c.description ILIKE $${i} OR c.call_code ILIKE $${i})`
         );
         params.push(`%${filters.search}%`);
         i++;
@@ -303,7 +306,7 @@ const getCallById = async (id) => {
 // ============================================================
 // СОЗДАНИЕ — новый вызов: тип «Пожар», округ по умолчанию
 // ============================================================
-const createCall = async (userId, canViewAll) => {
+const createCall = async (userId, canViewAll, typeName = 'Пожар') => {
     const id = uuidv4();
     let departmentId = null;
     let deps = [];
@@ -316,8 +319,8 @@ const createCall = async (userId, canViewAll) => {
 
     await pool.query(
         `INSERT INTO calls (id, status, type, department_id, created_by, message_received_at)
-         VALUES ($1, 'processing', 'Пожар', $2, $3, NOW())`,
-        [id, departmentId, userId]
+         VALUES ($1, 'processing', $2, $3, $4, NOW())`,
+        [id, typeName || 'Пожар', departmentId, userId]
     );
 
     // По умолчанию привязываем подразделения, к которым есть доступ у создателя.
@@ -581,6 +584,100 @@ const setCallDepartments = async (callId, deptIds) => {
     }
 };
 
+// Пользователи, у которых доступ к вызову появился именно после сохранения
+// блока «Доступ»: входят в добавленные подразделения, имеют право calls.view,
+// не видят все вызовы и не были привязаны к старым подразделениям вызова.
+const getUsersGainingCallAccess = async (addedDeptIds, previousDeptIds, actorId) => {
+    if (!addedDeptIds.length) return [];
+    const res = await pool.query(
+        `SELECT DISTINCT u.id
+         FROM users u
+         JOIN user_departments ud ON ud.user_id = u.id
+         LEFT JOIN roles r ON r.code = u.role
+         WHERE ud.department_id = ANY($1::uuid[])
+           AND u.is_blocked = false
+           AND u.can_view_all = false
+           AND u.role <> 'developer'
+           AND COALESCE(r.permissions, '[]'::jsonb) ? 'calls.view'
+           AND NOT EXISTS (
+               SELECT 1
+               FROM user_departments old_ud
+               WHERE old_ud.user_id = u.id
+                 AND old_ud.department_id = ANY($2::uuid[])
+           )
+           AND ($3::uuid IS NULL OR u.id <> $3::uuid)`,
+        [addedDeptIds, previousDeptIds, actorId || null]
+    );
+    return res.rows.map((row) => row.id);
+};
+
+// Получатели уведомления «техника привязана к вызову»:
+// пользователи с доступом к подразделениям добавленной техники.
+// Возвращаем и признак доступа к самому вызову — от него зависит кнопка
+// «Перейти в вызов».
+const getUsersForUnitAddedNotification = async (callId, departmentIds, actorId) => {
+    if (!departmentIds.length) return [];
+    const res = await pool.query(
+        `SELECT u.id, u.can_view_all,
+                u.role = 'developer' AS is_developer,
+                COALESCE(r.permissions, '[]'::jsonb) ? 'calls.view' AS has_calls_view,
+                COALESCE(
+                    (SELECT array_agg(ud.department_id)
+                     FROM user_departments ud
+                     WHERE ud.user_id = u.id),
+                    '{}'::uuid[]
+                ) AS department_ids,
+                EXISTS (
+                    SELECT 1
+                    FROM call_departments cd
+                    JOIN user_departments cud ON cud.department_id = cd.department_id
+                    WHERE cd.call_id = $1 AND cud.user_id = u.id
+                ) AS can_view_call
+         FROM users u
+         LEFT JOIN roles r ON r.code = u.role
+         WHERE u.is_blocked = false
+            AND ($3::uuid IS NULL OR u.id <> $3::uuid)
+            AND EXISTS (
+                SELECT 1
+                FROM user_departments ud
+                WHERE ud.user_id = u.id
+                  AND ud.department_id = ANY($2::uuid[])
+            )
+           AND (
+               u.role = 'developer'
+               OR COALESCE(r.permissions, '[]'::jsonb) ?| ARRAY['calls.view', 'units.view']::text[]
+           )`,
+        [callId, departmentIds, actorId || null]
+    );
+    return res.rows.map((row) => ({
+        id: row.id,
+        can_view_all: !!row.can_view_all,
+        department_ids: row.department_ids || [],
+        can_view_call:
+            (!!row.can_view_all || !!row.can_view_call) &&
+            (!!row.is_developer || !!row.has_calls_view),
+    }));
+};
+
+const getUsersWithAllCallsAccess = async (actorId) => {
+    const res = await pool.query(
+        `SELECT DISTINCT u.id
+         FROM users u
+         LEFT JOIN roles r ON r.code = u.role
+         WHERE u.is_blocked = false
+           AND ($1::uuid IS NULL OR u.id <> $1::uuid)
+           AND (
+               u.role = 'developer'
+               OR (
+                   u.can_view_all = true
+                   AND COALESCE(r.permissions, '[]'::jsonb) ? 'calls.view'
+               )
+           )`,
+        [actorId || null]
+    );
+    return res.rows.map((row) => row.id);
+};
+
 // ============================================================
 // УДАЛЕНИЕ ВЫЗОВА (мягкое — с возможностью восстановления)
 // Вызов переводится в статус «Удалён», техника отвязывается от него,
@@ -659,7 +756,6 @@ const updateCallIdentity = async (id, { call_code, color }) => {
 };
 
 module.exports = {
-    CALL_TYPES,
     CALL_RANKS,
     CALL_STATUSES,
     CALL_STATUS_DELETED,
@@ -683,6 +779,9 @@ module.exports = {
     deleteCallEvent,
     getCallDepartments,
     setCallDepartments,
+    getUsersGainingCallAccess,
+    getUsersForUnitAddedNotification,
+    getUsersWithAllCallsAccess,
 };
 
 

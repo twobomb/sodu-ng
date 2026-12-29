@@ -25,6 +25,7 @@ import FireCategoriesList from './pages/dictionaries/FireCategoriesList.jsx';
 import FireCausesList from './pages/dictionaries/FireCausesList.jsx';
 import FireNonaccountList from './pages/dictionaries/FireNonaccountList.jsx';
 import FireExtinguishingMeansList from './pages/dictionaries/FireExtinguishingMeansList.jsx';
+import CallTypesList from './pages/dictionaries/CallTypesList.jsx';
 import SettingsPage from './pages/settings/SettingsPage';
 
 import PermissionRoute from './components/PermissionRoute';
@@ -233,6 +234,14 @@ const router = createBrowserRouter([
                 element: (
                     <PermissionRoute permission="calls.view">
                         <FireExtinguishingMeansList />
+                    </PermissionRoute>
+                ),
+            },
+            {
+                path: 'dictionaries/call-types',
+                element: (
+                    <PermissionRoute permission="calls.manage_types">
+                        <CallTypesList />
                     </PermissionRoute>
                 ),
             },

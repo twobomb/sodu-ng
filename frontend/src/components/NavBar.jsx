@@ -28,6 +28,7 @@ import {
     History,
     Download,
     Users,
+    ListChecks,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 
@@ -274,6 +275,7 @@ const NavBar = () => {
                                     )}
                                     {(has('calls.view') ||
                                         has('dictionaries.manage') ||
+                                        has('calls.manage_types') ||
                                         has('units.view')) && (
                                         <>
                                             <DropdownMenuLabel>Справочники</DropdownMenuLabel>
@@ -289,6 +291,11 @@ const NavBar = () => {
                                             <DropdownMenuItem icon={FireExtinguisher} onClick={() => navigate('/dictionaries/fire-extinguishing-means')}>
                                                 Средства пожаротушения
                                             </DropdownMenuItem>
+                                            {has('calls.manage_types') && (
+                                                <DropdownMenuItem icon={ListChecks} onClick={() => navigate('/dictionaries/call-types')}>
+                                                    Типы вызовов
+                                                </DropdownMenuItem>
+                                            )}
                                             {has('units.view') && (
                                                 <DropdownMenuItem icon={Truck} onClick={() => navigate('/unit-types')}>
                                                     Типы техники

@@ -4,10 +4,12 @@ import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../hooks/useSocket';
 import ChatWidget from '../components/chat/ChatWidget';
 import SystemBroadcastModal from '../components/SystemBroadcastModal';
+import CallAccessNotification from '../components/CallAccessNotification';
+import UnitAddedNotification from '../components/UnitAddedNotification';
+import NewUserCallNotification from '../components/NewUserCallNotification';
 import PasswordExpiryNotice from '../components/PasswordExpiryNotice';
 const Layout = () => {
     const { user } = useAuth();
-    const token = localStorage.getItem('token');
 
     // Держим socket-соединение активным всё время, пока пользователь авторизован.
     // Именно здесь приходят события: online_users, force_refresh, force_logout,
@@ -24,6 +26,9 @@ const Layout = () => {
             </div>
             {user && <ChatWidget />}
             {user && <SystemBroadcastModal />}
+            {user && <CallAccessNotification />}
+            {user && <UnitAddedNotification />}
+            {user && <NewUserCallNotification />}
         </div>
     );
 };

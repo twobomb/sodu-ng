@@ -1,14 +1,14 @@
 const callService = require('../services/callService');
+const callTypeService = require('../services/callTypeService');
 const callSampleService = require('../services/callSampleService');
 const callHistoryService = require('../services/callHistoryService');
 const messageService = require('../services/messageService');
 const pool = require('../db/pool');
 const asyncHandler = require('../utils/asyncHandler');
 const logger = require('../utils/logger');
-const { emitForceRefresh, emitNewCall } = require('../utils/socketEvents');
+const { emitForceRefresh, emitNewCall, emitCallAccessGranted, emitUnitsAdded, emitNewCallForAllViewUsers } = require('../utils/socketEvents');
 const Joi = require('joi');
 
-const CALL_TYPES = callService.CALL_TYPES;
 const CALL_RANKS = callService.CALL_RANKS;
 const CALL_STATUSES = callService.CALL_STATUSES;
 
@@ -37,8 +37,12 @@ const fireLeader = Joi.object({
     position: Joi.string().allow('', null),
 });
 
+const createCallSchema = Joi.object({
+    type: Joi.string().trim().max(300).allow('', null),
+});
+
 const updateCallSchema = Joi.object({
-    type: Joi.string().valid(...CALL_TYPES).allow('', null),
+    type: Joi.string().trim().max(300).allow('', null),
     rank: Joi.string().valid(...CALL_RANKS).allow('', null),
     message_received_at: datetimeField,
     address: Joi.string().max(500).allow('', null),
@@ -328,7 +332,16 @@ const getCallById = asyncHandler(async (req, res) => {
 // ============================================================
 const createCall = asyncHandler(async (req, res) => {
     try {
-        const call = await callService.createCall(req.user.id, req.user.can_view_all);
+        const { error, value } = createCallSchema.validate(req.body || {});
+        if (error) return res.status(400).json({ error: error.details[0].message });
+
+        const typeName = value.type?.trim() || 'Пожар';
+        const callType = await callTypeService.getByName(typeName);
+        if (!callType) {
+            return res.status(400).json({ error: 'Выбранный тип вызова не найден в справочнике' });
+        }
+
+        const call = await callService.createCall(req.user.id, req.user.can_view_all, typeName);
 
         // Первая запись истории — кто и когда создал карточку
         await callHistoryService.addEntry({
@@ -340,7 +353,24 @@ const createCall = asyncHandler(async (req, res) => {
         });
 
         const io = req.app.get('io');
-        emitNewCall(io, call);
+        if (req.user.can_view_all) {
+            emitNewCall(io, call);
+        } else {
+            // Обычный пользователь создал вызов — все пользователи с доступом
+            // ко всем вызовам получают отдельное всплывающее уведомление.
+            const departments = await callService.getCallDepartments(call.id);
+            const allViewUsers = await callService.getUsersWithAllCallsAccess(req.user.id);
+            emitNewCallForAllViewUsers(
+                io,
+                allViewUsers,
+                call,
+                departments,
+                req.user.username
+            );
+            // Пользователям подразделений — обычный сигнал call:created,
+            // но без комнаты depts:all (её получатели уведомлены выше).
+            emitNewCall(io, call, { includeAll: false });
+        }
         emitForceRefresh(io, 'calls');
         res.status(201).json(call);
     } catch (err) {
@@ -372,6 +402,13 @@ const updateCall = asyncHandler(async (req, res) => {
                     ? 'Вызов закрыт. Редактировать могут только пользователи с правом правки закрытых вызовов.'
                     : 'Недостаточно прав для редактирования вызова',
             });
+        }
+
+        if (value.type) {
+            const exists = await callTypeService.exists(value.type);
+            if (!exists) {
+                return res.status(400).json({ error: 'Выбранный тип вызова не найден в справочнике' });
+            }
         }
 
         // Повторное изменение уже установленного времени — только по праву
@@ -572,6 +609,26 @@ const setCallUnits = asyncHandler(async (req, res) => {
         }
 
         const io = req.app.get('io');
+
+        // Уведомление «техника привязана к вызову» — пользователям, у которых
+        // есть доступ к подразделению добавленной техники.
+        if (addedIds.length) {
+            const addedUnits = (updated.units || []).filter((unit) =>
+                addedIds.includes(unit.unit_id)
+            );
+            const departmentIds = [
+                ...new Set(addedUnits.map((unit) => unit.department_id).filter(Boolean)),
+            ];
+            if (departmentIds.length) {
+                const recipients = await callService.getUsersForUnitAddedNotification(
+                    id,
+                    departmentIds,
+                    req.user.id
+                );
+                emitUnitsAdded(io, recipients, updated, addedUnits);
+            }
+        }
+
         emitForceRefresh(io, 'calls');
         res.json(updated);
     } catch (err) {
@@ -765,6 +822,11 @@ const setCallDepartments = asyncHandler(async (req, res) => {
             }
         }
 
+        // Старый список нужен, чтобы определить, у кого доступ появился именно
+        // сейчас, а не был раньше через другое подразделение.
+        const previousDepartments = await callService.getCallDepartments(id);
+        const previousIds = previousDepartments.map((d) => d.id);
+
         await callService.setCallDepartments(id, unique);
 
         await callHistoryService.addEntry({
@@ -776,6 +838,21 @@ const setCallDepartments = asyncHandler(async (req, res) => {
         });
 
         const io = req.app.get('io');
+
+        // Кому доступ открылся именно сейчас: пользователи добавленных
+        // подразделений, которые не были привязаны к старым подразделениям
+        // вызова и не видят все вызовы. Им показываем всплывающее окно и
+        // проигрываем звук нового вызова.
+        const addedIds = unique.filter((depId) => !previousIds.includes(depId));
+        if (addedIds.length && call.status !== 'deleted') {
+            const userIds = await callService.getUsersGainingCallAccess(
+                addedIds,
+                previousIds,
+                req.user.id
+            );
+            emitCallAccessGranted(io, userIds, call);
+        }
+
         emitForceRefresh(io, 'calls');
         res.json(await callService.getCallDepartments(id));
     } catch (err) {

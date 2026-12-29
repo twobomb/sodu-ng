@@ -3,7 +3,7 @@ const os = require('os');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
 const pool = require('../db/pool');
-const { CALL_TYPES } = require('../config/callEnums');
+const callTypeService = require('./callTypeService');
 
 const TEMPLATE_PATH = path.join(
     __dirname,
@@ -148,15 +148,15 @@ const formatForces = (means, typeCounts, gdzsLines = []) => {
 };
 
 // Порядок типов — как в справочнике; неизвестные — в конец
-const typeOrder = (t) => {
-    const i = CALL_TYPES.indexOf(t);
-    return i === -1 ? CALL_TYPES.length : i;
+const typeOrder = (t, typeNames) => {
+    const i = typeNames.indexOf(t);
+    return i === -1 ? typeNames.length : i;
 };
 
 // Группировка вызовов. Каждый вызов попадает ровно в одну группу:
 //   1) not_accounted_fire → «Пожаров, не подлежащих учету» (только сюда);
 //   2) иначе              → группа по типу вызова (в т.ч. «ложные» типы).
-const buildGroups = (calls) => {
+const buildGroups = (calls, typeNames = []) => {
     const byType = new Map();
     const nonAccounted = [];
 
@@ -172,7 +172,7 @@ const buildGroups = (calls) => {
 
     const groups = [];
     [...byType.keys()]
-        .sort((a, b) => typeOrder(a) - typeOrder(b) || String(a).localeCompare(String(b)))
+        .sort((a, b) => typeOrder(a, typeNames) - typeOrder(b, typeNames) || String(a).localeCompare(String(b)))
         .forEach((type) => {
             const list = byType.get(type);
             groups.push({ title: `${type}: ${list.length}`, calls: list });
@@ -198,8 +198,10 @@ const exportStatement = async ({ date, dolzhnost = '', zvanie = '', fio = '' }) 
     const callIds = calls.map((c) => c.id);
     const unitsByCall = await loadUnitTypeCounts(callIds);
     const departmentsByCall = await loadUnitDepartments(callIds);
+    const typesData = await callTypeService.getAll();
+    const typeNames = typesData.types.map((t) => t.name);
 
-    const groups = buildGroups(calls).map((g) => ({
+    const groups = buildGroups(calls, typeNames).map((g) => ({
         title: g.title,
         calls: g.calls.map((c, i) => {
             const local = toLocal(c.message_received_at);

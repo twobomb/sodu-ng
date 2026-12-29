@@ -1,12 +1,12 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { useParams, useNavigate, useBlocker } from 'react-router-dom';
+import { useParams, useNavigate, useLocation, useBlocker } from 'react-router-dom';
 import { useCall, useUpdateCall, useDeleteCall, useRestoreCall, useUpdateCallIdentity, useUpdateCallCloseDate, useSetCallStatus, useSetCallUnits, useAddCallEvent, useUpdateCallEvent, useDeleteCallEvent, useCallDepartments, useSetCallDepartments, useEventTemplates, useCreateEventTemplate, useDeleteEventTemplate, useObjectTemplates, useCreateObjectTemplate, useDeleteObjectTemplate, useRtpPositionTemplates, useCreateRtpPositionTemplate, useDeleteRtpPositionTemplate, useCallHistory } from '../../hooks/useCalls';
 import { useUnits, useUnitStatuses, useChangeUnitStatus, useAvailableCalls } from '../../hooks/useUnits';
 import { useDepartments } from '../../hooks/useDepartments';
 import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useFireCategories, useFireCauses, useFireNonaccountReasons, useFireExtinguishingMeans } from '../../hooks/useDictionaries';
-import { CALL_TYPES, FIRE_TYPES, CALL_RANKS, CALL_STATUS_META, CALL_STATUS_TRANSITIONS, AREA_TYPES, nowLocalInput, toLocalInput, toIso, formatDateTime } from '../../lib/calls';
+import { CALL_RANKS, CALL_STATUS_META, CALL_STATUS_TRANSITIONS, AREA_TYPES, nowLocalInput, toLocalInput, toIso, formatDateTime } from '../../lib/calls';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -16,6 +16,7 @@ import { Switch } from '@/components/ui/switch';
 import SearchableSelect from '@/components/ui/searchable-select';
 import UnitStatusDialog from '@/components/units/UnitStatusDialog';
 import AddressAutocomplete from '@/components/calls/AddressAutocomplete';
+import { useCallTypes } from '../../hooks/useCallTypes';
 import { useSoduSettings } from '../../hooks/useSettings';
 import { buildMapUrl } from '../../lib/mapLink';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
@@ -470,6 +471,7 @@ const UnitCallControl = ({ unit, statuses, calls, canEdit, currentCallId, callSt
 const CallDetail = () => {
     const { id } = useParams();
     const navigate = useNavigate();
+    const location = useLocation();
     const { has, isDeveloper } = usePermissions();
 
     const callQuery = useCall(id);
@@ -528,6 +530,10 @@ const CallDetail = () => {
     const createTemplate = useCreateEventTemplate();
     const deleteTemplate = useDeleteEventTemplate();
     const objectTemplatesQuery = useObjectTemplates();
+    const callTypesQuery = useCallTypes();
+    const callTypes = Array.isArray(callTypesQuery.data?.types)
+        ? callTypesQuery.data.types
+        : [];
     const createObjectTemplate = useCreateObjectTemplate();
     const deleteObjectTemplate = useDeleteObjectTemplate();
     const rtpPositionsQuery = useRtpPositionTemplates();
@@ -539,6 +545,17 @@ const CallDetail = () => {
 
     const call = callQuery.data;
     const callStatus = call?.status;
+
+    // После создания вызова карточка открывается с фокусом в поле адреса
+    const focusAddressOnOpen = !!location.state?.focusAddress;
+    useEffect(() => {
+        if (!focusAddressOnOpen || !call) return;
+        const el = document.getElementById('address');
+        if (el && !el.disabled) el.focus();
+        // Убираем одноразовый флаг из истории, чтобы при возврате на карточку
+        // фокус больше не перехватывался.
+        navigate(location.pathname, { replace: true, state: null });
+    }, [focusAddressOnOpen, call, navigate, location.pathname]);
 
     const canChangeStatus = callStatus !== 'deleted' &&
         has('calls.update_status') &&
@@ -1148,8 +1165,14 @@ const CallDetail = () => {
         (t) => t.value !== 'closed' || canCloseCall
     );
 
-    const isFire = FIRE_TYPES.includes(formData.type);
-    const isDtp = formData.type === 'ДТП';
+    const selectedCallType = callTypes.find((t) => t.name === formData.type);
+    const enabledBlocks = new Set(
+        selectedCallType?.blocks ||
+        call?.type_blocks ||
+        []
+    );
+    const showBlock = (key) => enabledBlocks.has(key);
+    const showEvents = showBlock('events');
 
     const evacTotal = Number(formData.victims_evacuated_total);
     const evacChildren = Number(formData.victims_evacuated_children);
@@ -1389,51 +1412,43 @@ const CallDetail = () => {
                 )}
             </div>
 
-            <div className="grid gap-6 lg:grid-cols-3">
+            <div className={`grid gap-6 ${showEvents ? 'lg:grid-cols-3' : 'lg:grid-cols-1'}`}>
                 {/* ---------- Левая колонка ---------- */}
-                <div className="lg:col-span-2 space-y-4">
-                    {/* Привлекаемая техника — в самом верху */}
-                    <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
-                        <h2 className="text-base font-semibold text-slate-700 mb-3">Привлекаемая техника МЧС</h2>
-                        {canEdit && (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                onClick={openAddUnitDialog}
-                                className="rounded-lg mb-3"
-                            >
-                                <Plus className="h-4 w-4 mr-1.5" />
-                                Добавить технику
-                            </Button>
-                        )}
-                        {!canEdit && !attachedUnits.length && <p className="text-sm text-slate-400">Техника не привлекалась</p>}
-                        {attachedUnits.map((u) => (
-                            <UnitCallControl
-                                key={u.unit_id}
-                                unit={u}
-                                statuses={allStatuses}
-                                calls={availableCallsRows}
-                                canEdit={canEdit}
-                                currentCallId={call.id}
-                                callStatus={call.status}
-                                canEditSetTimes={canEditSetTimes}
-                                onRemove={canRemoveUnit ? () => setUnitToRemove(u.unit_id) : null}
-                                onSubmitStatus={handleApplyUnitStatus}
-                                onSubmitDates={handleApplyUnitDates}
-                                pending={changeUnitStatus.isPending}
-                                error={unitErr && unitErr.unitId === u.unit_id ? unitErr.message : null}
-                            />
-                        ))}
-                    </div>
-
+                <div className={`${showEvents ? 'lg:col-span-2' : ''} space-y-4`}>
                     {/* Общая информация (включая описание) */}
                     <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                         <h2 className="text-base font-semibold text-slate-700 mb-3">Общая информация</h2>
                         <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="space-y-2 sm:col-span-2">
+                                <Label htmlFor="address">Адрес места происшествия</Label>
+                                <div className="flex items-center gap-2">
+                                    <div className="flex-1 min-w-0">
+                                        <AddressAutocomplete
+                                            id="address"
+                                            placeholder="Адрес"
+                                            value={formData.address}
+                                            onChange={(v) => setField('address', v)}
+                                            disabled={!canEdit}
+                                            enabled={enableAddressAutocomplete}
+                                        />
+                                    </div>
+                                    {showMapButton && (
+                                        <a
+                                            href={mapUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            title="Открыть карту"
+                                            className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 flex items-center justify-center text-orange-600 hover:bg-orange-50 hover:text-orange-700 transition-colors"
+                                        >
+                                            <MapIcon className="h-4 w-4" />
+                                        </a>
+                                    )}
+                                </div>
+                            </div>
                             <div className="space-y-2">
                                 <Label htmlFor="type">Тип вызова</Label>
                                 <NativeSelect value={formData.type} onChange={(e) => setField('type', e.target.value)} disabled={!canEdit} className="w-full">
-                                    {CALL_TYPES.map((t) => <NativeSelectOption key={t} value={t}>{t}</NativeSelectOption>)}
+                                    {callTypes.map((t) => <NativeSelectOption key={t.name} value={t.name}>{t.name}</NativeSelectOption>)}
                                 </NativeSelect>
                             </div>
                             <div className="space-y-2">
@@ -1550,32 +1565,6 @@ const CallDetail = () => {
                                 </div>
                             </div>
                             <DateTimeField id="message_received_at" label="Время получения сообщения" value={formData.message_received_at} onChange={(v) => setField('message_received_at', v)} disabled={!canEdit} locked={!canEditSetTimes && !!call?.message_received_at} onFocusSetNow={() => setFieldNow('message_received_at')} />
-                            <div className="space-y-2 sm:col-span-2">
-                                <Label htmlFor="address">Адрес места происшествия</Label>
-                                <div className="flex items-center gap-2">
-                                    <div className="flex-1 min-w-0">
-                                        <AddressAutocomplete
-                                            id="address"
-                                            placeholder="Адрес"
-                                            value={formData.address}
-                                            onChange={(v) => setField('address', v)}
-                                            disabled={!canEdit}
-                                            enabled={enableAddressAutocomplete}
-                                        />
-                                    </div>
-                                    {showMapButton && (
-                                        <a
-                                            href={mapUrl}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            title="Открыть карту"
-                                            className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 flex items-center justify-center text-orange-600 hover:bg-orange-50 hover:text-orange-700 transition-colors"
-                                        >
-                                            <MapIcon className="h-4 w-4" />
-                                        </a>
-                                    )}
-                                </div>
-                            </div>
                         </div>
                         <div className="space-y-2 mt-3">
                             <Label htmlFor="description">Описание</Label>
@@ -1583,8 +1572,44 @@ const CallDetail = () => {
                         </div>
                     </div>
 
+                    {/* Привлекаемая техника */}
+                    {showBlock('units') && (
+                    <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
+                        <h2 className="text-base font-semibold text-slate-700 mb-3">Привлекаемая техника МЧС</h2>
+                        {canEdit && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={openAddUnitDialog}
+                                className="rounded-lg mb-3"
+                            >
+                                <Plus className="h-4 w-4 mr-1.5" />
+                                Добавить технику
+                            </Button>
+                        )}
+                        {!canEdit && !attachedUnits.length && <p className="text-sm text-slate-400">Техника не привлекалась</p>}
+                        {attachedUnits.map((u) => (
+                            <UnitCallControl
+                                key={u.unit_id}
+                                unit={u}
+                                statuses={allStatuses}
+                                calls={availableCallsRows}
+                                canEdit={canEdit}
+                                currentCallId={call.id}
+                                callStatus={call.status}
+                                canEditSetTimes={canEditSetTimes}
+                                onRemove={canRemoveUnit ? () => setUnitToRemove(u.unit_id) : null}
+                                onSubmitStatus={handleApplyUnitStatus}
+                                onSubmitDates={handleApplyUnitDates}
+                                pending={changeUnitStatus.isPending}
+                                error={unitErr && unitErr.unitId === u.unit_id ? unitErr.message : null}
+                            />
+                        ))}
+                    </div>
+                    )}
+
                     {/* Руководители тушения пожара */}
-                    {isFire && (
+                    {showBlock('fire_leaders') && (
                         <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                             <h2 className="text-base font-semibold text-slate-700 mb-3">Руководители тушения пожара</h2>
                             <div className="space-y-2">
@@ -1734,7 +1759,7 @@ const CallDetail = () => {
                     )}
 
                     {/* ГДЗС (газодымозащитная служба) */}
-                    {isFire && (
+                    {showBlock('gdzs') && (
                         <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                                 <h2 className="text-base font-semibold text-slate-700">ГДЗС</h2>
@@ -1825,7 +1850,7 @@ const CallDetail = () => {
                         </div>
                     )}
                     {/* Оперативно-тактическая обстановка и объекты пожара */}
-                    {isFire && (
+                    {showBlock('tactical') && (
                         <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                             <h2 className="text-base font-semibold text-slate-700 mb-3">Оперативно-тактическая обстановка и объекты пожара</h2>
                             <div className="grid gap-3 sm:grid-cols-2">
@@ -1847,7 +1872,7 @@ const CallDetail = () => {
                     )}
 
                     {/* Средства пожаротушения */}
-                    {isFire && (
+                    {showBlock('means') && (
                         <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                             <h2 className="text-base font-semibold text-slate-700 mb-3">Средства пожаротушения</h2>
                             <div className="space-y-2">
@@ -1894,7 +1919,7 @@ const CallDetail = () => {
                     )}
 
                     {/* Категорирование пожара */}
-                    {isFire && (
+                    {showBlock('category') && (
                         <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                             <h2 className="text-base font-semibold text-slate-700 mb-3">Категорирование пожара</h2>
                             <div className="grid gap-3 sm:grid-cols-2">
@@ -1934,7 +1959,7 @@ const CallDetail = () => {
                     )}
 
                     {/* Причина пожара */}
-                    {isFire && (
+                    {showBlock('cause') && (
                         <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                             <h2 className="text-base font-semibold text-slate-700 mb-3">Причина пожара</h2>
                             <div className="grid gap-3 sm:grid-cols-2 items-end">
@@ -1956,7 +1981,7 @@ const CallDetail = () => {
                     )}
 
                     {/* Пожар не подлежит учёту */}
-                    {isFire && (
+                    {showBlock('nonaccount') && (
                         <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                             <label className="flex items-center gap-2 cursor-pointer">
                                 <input type="checkbox" checked={!!formData.not_accounted_fire} disabled={!canEdit} onChange={(e) => setField('not_accounted_fire', e.target.checked)} className="h-4 w-4 accent-orange-600" />
@@ -1977,7 +2002,7 @@ const CallDetail = () => {
                         </div>
                     )}
 {/* Характеристика ДТП */}
-                    {isDtp && (
+                    {showBlock('dtp') && (
                         <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                             <h2 className="text-base font-semibold text-slate-700 mb-3">Характеристика ДТП</h2>
                             <div className="space-y-4">
@@ -2005,7 +2030,7 @@ const CallDetail = () => {
                         </div>
                     )}
                     {/* Пострадавшие */}
-                    {(isFire || isDtp) && (
+                    {showBlock('victims') && (
                         <div id="victims-block" className={`rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4 transition-all ${flashId === 'victims-block' ? 'ring-2 ring-red-400 animate-pulse' : ''}`}>
                             <h2 className="text-base font-semibold text-slate-700 mb-3">Пострадавшие</h2>
                             <div className="space-y-4">
@@ -2044,6 +2069,7 @@ const CallDetail = () => {
                     )}
 
                     {/* Объекты */}
+                    {showBlock('objects') && (
                     <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4">
                         <h2 className="text-base font-semibold text-slate-700 mb-3">Объекты</h2>
                         <ObjectParamsBlock
@@ -2053,10 +2079,12 @@ const CallDetail = () => {
                             canManage={canManageObjectParams}
                         />
                     </div>
+                    )}
 
                 </div>
 
                 {/* ---------- Правая колонка: ход событий (фиксированная) ---------- */}
+                {showEvents && (
                 <div className="rounded-xl border border-slate-200 bg-white shadow-[3px_5px_11px_1px_#0000002e] p-4 self-start lg:sticky lg:top-[8.5rem]">
                     <div className="flex items-center justify-between mb-3">
                         <h2 className="text-base font-semibold text-slate-700">Ход событий</h2>
@@ -2091,6 +2119,7 @@ const CallDetail = () => {
                         </div>
                     </div>
                 </div>
+                )}
             </div>
 
             {/* Подтверждение удаления руководителя тушения пожара */}

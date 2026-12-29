@@ -4,7 +4,8 @@ export const getCalls = (params = {}) => apiClient.get('/calls', { params });
 export const getMonitorCalls = () => apiClient.get('/calls/monitor');
 export const getMunicipalities = () => apiClient.get('/calls/municipalities');
 export const getCall = (id) => apiClient.get(`/calls/${id}`);
-export const createCall = () => apiClient.post('/calls');
+export const createCall = (type) =>
+    apiClient.post('/calls', type ? { type } : {});
 export const updateCall = (id, data) => apiClient.put(`/calls/${id}`, data);
 export const updateCallIdentity = (id, data) => apiClient.put(`/calls/${id}/identity`, data);
 // Дата закрытия вызова (только если она уже установлена, право calls.edit_close_date)

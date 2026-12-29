@@ -1,20 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useCalls, useCreateCall, useMunicipalities, useRestoreCall } from '../../hooks/useCalls';
+import { useCalls, useCreateCall, useRestoreCall } from '../../hooks/useCalls';
+import { useCallTypes } from '../../hooks/useCallTypes';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useAuth } from '../../context/AuthContext';
 import { decodeSampleDefinition } from '../../lib/callSampleUrl';
 import {
-    CALL_TYPES,
     CALL_STATUS_META,
     formatDateTime,
-    isFalseCallType,
 } from '../../lib/calls';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
-import { SearchableSelect } from '@/components/ui/searchable-select';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
     Table,
     TableBody,
@@ -50,7 +55,6 @@ const SEARCH_DEBOUNCE_MS = 350;
 // Значения фильтров по умолчанию
 const EMPTY_FILTERS = {
     search: '',
-    municipality: 'all',
     type: 'all',
     status: 'all',
     createdFrom: '',
@@ -126,7 +130,6 @@ const DEFAULT_COL_WIDTHS = {
     message_received_at: 150,
     created_at: 140,
     description: 240,
-    municipality_name: 180,
     type: 220,
     units_count: 90,
 };
@@ -158,6 +161,8 @@ const CallsList = () => {
     const { user } = useAuth();
     const createCall = useCreateCall();
     const restoreCall = useRestoreCall();
+    const { data: callTypesData } = useCallTypes();
+    const callTypes = Array.isArray(callTypesData?.types) ? callTypesData.types : [];
     // Право видеть удалённые вызовы и восстанавливать их
     const canRestoreCalls = has('calls.restore');
     const [restoreError, setRestoreError] = useState('');
@@ -269,13 +274,10 @@ const CallsList = () => {
 
     const activeCount = countActiveFilters(filters);
 
-    const munisQuery = useMunicipalities();
-
     const { data, isLoading, isFetching, error } = useCalls({
         search: filters.search || undefined,
         status: filters.status,
         type: filters.type,
-        municipality: filters.municipality,
         created_from: filters.createdFrom || undefined,
         created_to: filters.createdTo || undefined,
         received_from: filters.receivedFrom || undefined,
@@ -292,23 +294,15 @@ const CallsList = () => {
     const total = data?.total || 0;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-    const munisList = Array.isArray(munisQuery.data)
-        ? munisQuery.data
-        : (munisQuery.data?.data || []);
-    const municipalityOptions = [
-        { value: 'all', label: 'Все округа' },
-        ...munisList.map((m) => ({ value: m.id, label: m.name })),
-    ];
-
     // Видимые колонки в порядке, заданном пользователем
     const orderedColumns = useMemo(() => visibleColumnsOf(columns), [columns]);
 
-    const handleCreate = () => {
+    const handleCreate = (type = 'Пожар') => {
         if (createCall.isPending) return;
-        createCall.mutate(undefined, {
+        createCall.mutate(type, {
             onSuccess: (created) => {
                 const id = created?.data?.id || created?.id;
-                if (id) navigate(`/calls/${id}`);
+                if (id) navigate(`/calls/${id}`, { state: { focusAddress: true } });
             },
         });
     };
@@ -381,19 +375,12 @@ const CallsList = () => {
                         {call.description}
                     </span>
                 ) : '—';
-            case 'municipality_name':
-                if (!call.municipality_name) return '—';
-                return (
-                    <span className="block truncate" title={call.municipality_name}>
-                        {call.municipality_name}
-                    </span>
-                );
             case 'type':
                 if (!call.type) return '—';
                 return (
                     <span className="flex items-center gap-2 min-w-0 max-w-full">
                         <span className="truncate min-w-0" title={call.type}>{call.type}</span>
-                        {isFalseCallType(call.type) && (
+                        {call.is_false_call && (
                             <Badge className="bg-rose-600 text-white shrink-0 h-4 px-1.5 text-[10px] leading-none">
                                 ЛОЖНЫЙ
                             </Badge>
@@ -464,18 +451,43 @@ const CallsList = () => {
                         Отображаемые поля
                     </Button>
                     {has('calls.create') && (
-                        <Button
-                            onClick={handleCreate}
-                            disabled={createCall.isPending}
-                            className="rounded-lg bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700"
-                        >
-                            {createCall.isPending ? (
-                                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                            ) : (
-                                <Plus className="h-4 w-4 mr-2" />
-                            )}
-                            Новый вызов
-                        </Button>
+                        <div className="inline-flex overflow-hidden rounded-lg">
+                            <Button
+                                onClick={() => handleCreate()}
+                                disabled={createCall.isPending}
+                                className="rounded-none bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700"
+                            >
+                                {createCall.isPending ? (
+                                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                ) : (
+                                    <Plus className="h-4 w-4 mr-2" />
+                                )}
+                                Новый вызов
+                            </Button>
+                            <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                    <Button
+                                        type="button"
+                                        disabled={createCall.isPending}
+                                        className="h-8 w-8 rounded-none bg-gradient-to-r from-orange-500 to-red-600 px-0 hover:from-orange-600 hover:to-red-700"
+                                        title="Создать вызов с выбранным типом"
+                                    >
+                                        <ChevronDown className="h-4 w-4" />
+                                    </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
+                                    <DropdownMenuLabel>Создать вызов с типом</DropdownMenuLabel>
+                                    {callTypes.map((t) => (
+                                        <DropdownMenuItem
+                                            key={t.name}
+                                            onClick={() => handleCreate(t.name)}
+                                        >
+                                            {t.name}
+                                        </DropdownMenuItem>
+                                    ))}
+                                </DropdownMenuContent>
+                            </DropdownMenu>
+                        </div>
                     )}
                 </div>
             </div>
@@ -527,29 +539,18 @@ const CallsList = () => {
                 </div>
 
                 {/* Базовые фильтры */}
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 items-end">
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 items-end">
                     <div className="space-y-2">
                         <Label>Поиск</Label>
                         <div className="relative">
                             <Search className="h-4 w-4 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
                             <Input
-                                placeholder="Адрес, округ, описание..."
+                                placeholder="Адрес, описание..."
                                 value={searchInput}
                                 onChange={(e) => setSearchInput(e.target.value)}
                                 className="rounded-lg pl-8"
                             />
                         </div>
-                    </div>
-                    <div className="space-y-2">
-                        <Label>Округ</Label>
-                        <SearchableSelect
-                            options={municipalityOptions}
-                            value={filters.municipality}
-                            onChange={(v) => setFilter({ municipality: v })}
-                            placeholder="Выберите округ..."
-                            emptyText="Округов не найдено"
-                            className="w-full"
-                        />
                     </div>
                     <div className="space-y-2">
                         <Label>Тип вызова</Label>
@@ -559,8 +560,8 @@ const CallsList = () => {
                             className="w-full"
                         >
                             <NativeSelectOption value="all">Все типы</NativeSelectOption>
-                            {CALL_TYPES.map((t) => (
-                                <NativeSelectOption key={t} value={t}>{t}</NativeSelectOption>
+                            {callTypes.map((t) => (
+                                <NativeSelectOption key={t.name} value={t.name}>{t.name}</NativeSelectOption>
                             ))}
                         </NativeSelect>
                     </div>

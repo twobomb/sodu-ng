@@ -13,6 +13,7 @@ import {
     useAvailableCalls,
 } from '../../hooks/useUnits';
 import { useDepartments } from '../../hooks/useDepartments';
+import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -103,13 +104,19 @@ const DraggableUnit = ({ unit, deptId, onReorder, canDrag, children }) => {
 const UnitsList = () => {
     const { has } = usePermissions();
     const { data, isLoading, error } = useUnits();
+    const { user } = useAuth();
     const { data: deptData, isLoading: deptsLoading } = useDepartments();
     const { data: statuses } = useUnitStatuses();
     const { data: typesData } = useUnitTypes();
     const { data: availableCalls } = useAvailableCalls();
 
     const units = asArray(data);
-    const departments = asArray(deptData);
+    const departments = useMemo(() => {
+        const all = asArray(deptData);
+        if (user?.role === 'developer' || user?.can_view_all) return all;
+        const allowed = new Set(user?.department_ids || []);
+        return all.filter((department) => allowed.has(department.id));
+    }, [deptData, user]);
     const statusList = asArray(statuses);
     const types = asArray(typesData);
 

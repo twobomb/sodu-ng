@@ -18,6 +18,7 @@ import {
     Wrench,
     HardDrive,
     Volume2,
+    Bell,
     MessageSquareMore,
     ShieldCheck,
     Clock,
@@ -27,6 +28,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import SystemTab from './SystemTab';
 import FilesTab from './FilesTab';
 import SoundsTab from './SoundsTab';
+import NotificationsTab from './NotificationsTab';
 import SoduTab from './SoduTab';
 import SecurityTab from './SecurityTab';
 import TimeTab from './TimeTab';
@@ -41,6 +43,8 @@ const SettingsPage = () => {
     const showFiles = has('settings.files');
     // «Звуки» — доступны всем пользователям
     const showSounds = true;
+    // «Уведомления» — доступны всем пользователям
+    const showNotifications = true;
     // «Безопасность» — доступна всем (смена собственного пароля)
     const showSecurity = true;
     // «Время» (часы «Время сервера») — доступна всем
@@ -54,6 +58,7 @@ const SettingsPage = () => {
     if (showSystem) availableTabs.push('system');
     if (showFiles) availableTabs.push('files');
     if (showSounds) availableTabs.push('sounds');
+    if (showNotifications) availableTabs.push('notifications');
     if (showSecurity) availableTabs.push('security');
     if (showTime) availableTabs.push('time');
     if (showChatSettings) availableTabs.push('chat-settings');
@@ -121,6 +126,15 @@ const SettingsPage = () => {
                             Звуки
                         </TabsTrigger>
                     )}
+                    {showNotifications && (
+                        <TabsTrigger
+                            value="notifications"
+                            className="rounded-lg data-[state=active]:bg-orange-500 data-[state=active]:text-white px-4"
+                        >
+                            <Bell className="h-4 w-4 mr-2" />
+                            Уведомления
+                        </TabsTrigger>
+                    )}
                     {showSecurity && (
                         <TabsTrigger
                             value="security"
@@ -175,6 +189,12 @@ const SettingsPage = () => {
                 {showSounds && (
                     <TabsContent value="sounds" className="mt-4">
                         <SoundsTab />
+                    </TabsContent>
+                )}
+
+                {showNotifications && (
+                    <TabsContent value="notifications" className="mt-4">
+                        <NotificationsTab />
                     </TabsContent>
                 )}
 

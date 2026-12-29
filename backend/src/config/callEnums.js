@@ -1,25 +1,7 @@
 /**
  * Общие перечисления вызовов.
- * Используются сервисами вызовов и построителем запросов выборки,
- * чтобы не дублировать списки в разных модулях.
+ * Типы вызова теперь настраиваются в справочнике call_types.
  */
-const CALL_TYPES = [
-    'Пожар',
-    'АПС',
-    'АСР',
-    'ДТП',
-    'Помощь',
-    'ЛОХ',
-    'Ложное сообщение',
-    'Ложное срабатывание АПС',
-    'ПСП',
-    'ПТУ',
-    'Хоз. Работы',
-];
-
-// Типы вызова, которые считаются «ложными» (вместо старого признака false_call)
-const FALSE_CALL_TYPES = ['Ложное сообщение', 'Ложное срабатывание АПС'];
-
 const CALL_RANKS = [
     'Ранг №1',
     'Ранг №1-БИС',
@@ -42,4 +24,4 @@ const AREA_TYPES = [
     { value: 'rural', label: 'Сельская местность' },
 ];
 
-module.exports = { CALL_TYPES, CALL_RANKS, CALL_STATUSES, CALL_STATUS_DELETED, AREA_TYPES, FALSE_CALL_TYPES };
+module.exports = { CALL_RANKS, CALL_STATUSES, CALL_STATUS_DELETED, AREA_TYPES };

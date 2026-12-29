@@ -1,5 +1,6 @@
 const express = require('express');
 const http = require('http');
+const path = require('path');
 const { Server } = require('socket.io');
 const dotenv = require('dotenv');
 const cors = require('cors');
@@ -11,6 +12,7 @@ const { notFoundHandler, errorHandler } = require('./middlewares/errorHandler');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
 const callRoutes = require('./routes/callRoutes');
+const callTypeRoutes = require('./routes/callTypeRoutes');
 const unitRoutes = require('./routes/unitRoutes');
 const personnelRoutes = require('./routes/personnelRoutes');
 const departmentRoutes = require('./routes/departmentRoutes');
@@ -70,10 +72,15 @@ app.use(cors());
 app.use(express.json());
 app.use(requestLogger);
 
+// Звуковые файлы уведомлений (например, backend/data/sound/new_call.mp3).
+// Отдаём через API, чтобы фронтенд мог воспроизвести файл с того же сервера.
+app.use('/api/sounds', express.static(path.join(__dirname, '../data/sound')));
+
 // ----- Роуты -----
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/calls', callRoutes);
+app.use('/api/call-types', callTypeRoutes);
 app.use('/api/units', unitRoutes);
 app.use('/api/personnel', personnelRoutes);
 app.use('/api/unit-types', unitTypeRoutes);

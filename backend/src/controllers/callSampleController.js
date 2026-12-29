@@ -2,6 +2,7 @@ const Joi = require('joi');
 const asyncHandler = require('../utils/asyncHandler');
 const callSampleService = require('../services/callSampleService');
 const callService = require('../services/callService');
+const callTypeService = require('../services/callTypeService');
 const { getFieldCatalog } = require('../services/callQueryBuilder');
 
 // Определение запроса — произвольный JSON; структуру проверяет построитель.
@@ -29,7 +30,8 @@ const isBuildError = (err) => err && (err.name === 'QueryBuildError' || err.stat
 // GET /api/call-samples/fields — каталог доступных полей и операторов
 // ============================================================
 const getFields = asyncHandler(async (_req, res) => {
-    res.json(getFieldCatalog());
+    const { types } = await callTypeService.getAll();
+    res.json(getFieldCatalog(types));
 });
 
 // ============================================================

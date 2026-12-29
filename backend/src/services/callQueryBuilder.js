@@ -14,7 +14,7 @@
  *  - все значения подставляются исключительно через параметры ($1, $2, ...);
  *  - глубина вложенности и общее число условий ограничены.
  */
-const { CALL_TYPES, CALL_RANKS, AREA_TYPES, FALSE_CALL_TYPES } = require('../config/callEnums');
+const { CALL_RANKS, AREA_TYPES } = require('../config/callEnums');
 
 class QueryBuildError extends Error {
     constructor(message) {
@@ -58,11 +58,6 @@ const OPS_BY_TYPE = {
     means_qty: ['eq', 'gt', 'gte', 'lt', 'lte'],
     obj_param_value: ['eq', 'neq', 'contains', 'not_contains'],
 };
-
-// SQL-литерал массива «ложных» типов вызова (значения — константы)
-const FALSE_CALL_TYPES_SQL = `ARRAY[${FALSE_CALL_TYPES.map(
-    (t) => `'${t.replace(/'/g, "''")}'`
-).join(', ')}]::text[]`;
 
 // Значения справочника «Средства пожаротушения» (совпадают с карточкой вызова)
 const FIRE_MEANS_NAMES = [
@@ -116,7 +111,7 @@ const existsField = (key, label, group, ref, from, where, value) => ({
 
 const FIELD_LIST = [
     // ---- Общая информация ----
-    { key: 'type', label: 'Тип вызова', group: GROUP_GENERAL, type: 'enum', options: CALL_TYPES.map((t) => ({ value: t, label: t })), sql: 'c.type' },
+    { key: 'type', label: 'Тип вызова', group: GROUP_GENERAL, type: 'enum', options: [], sql: 'c.type' },
     col('message_received_at', 'Время получения сообщения', GROUP_GENERAL, 'date', 'c.message_received_at'),
     col('address', 'Адрес места происшествия', GROUP_GENERAL, 'text', 'c.address'),
     col('object_name', 'Объект', GROUP_GENERAL, 'text', 'c.object_name'),
@@ -125,7 +120,10 @@ const FIELD_LIST = [
         label: 'Ложный вызов',
         group: GROUP_GENERAL,
         type: 'boolean',
-        sql: `(c.type = ANY(${FALSE_CALL_TYPES_SQL}))`,
+        sql: `EXISTS (
+            SELECT 1 FROM call_types ct
+            WHERE ct.name = c.type AND ct.is_false = true
+        )`,
     },
     col('description', 'Описание', GROUP_GENERAL, 'text', 'c.description'),
     col('created_at', 'Дата создания карточки в системе', GROUP_GENERAL, 'date', 'c.created_at'),
@@ -220,17 +218,23 @@ const FIELD_GROUPS_ORDER = [
     GROUP_MEANS, GROUP_CATEGORY, GROUP_CAUSE, GROUP_NONACCOUNT, GROUP_VICTIMS, GROUP_OBJECTS,
 ];
 
-const getFieldCatalog = () => ({
+const getFieldCatalog = (callTypes = []) => ({
     groups: FIELD_GROUPS_ORDER.map((label) => ({
         label,
-        fields: FIELD_LIST.filter((f) => f.group === label).map((f) => ({
-            key: f.key,
-            label: f.label,
-            type: f.type,
-            ref: f.ref || null,
-            options: f.options || null,
-            ops: OPS_BY_TYPE[f.type] || [],
-        })),
+        fields: FIELD_LIST.filter((f) => f.group === label).map((f) => {
+            let options = f.options || null;
+            if (f.key === 'type') {
+                options = callTypes.map((t) => ({ value: t.name, label: t.name }));
+            }
+            return {
+                key: f.key,
+                label: f.label,
+                type: f.type,
+                ref: f.ref || null,
+                options,
+                ops: OPS_BY_TYPE[f.type] || [],
+            };
+        }),
     })).filter((g) => g.fields.length > 0),
     ops: OP_KINDS,
 });

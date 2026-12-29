@@ -12,7 +12,6 @@ export const CALLS_COLUMNS = [
     { key: 'message_received_at', label: 'Время получения сообщения' },
     { key: 'created_at', label: 'Создан' },
     { key: 'description', label: 'Описание' },
-    { key: 'municipality_name', label: 'Округ', default: true },
     { key: 'type', label: 'Тип вызова', default: true },
     { key: 'units_count', label: 'Техника', default: true },
 ];

@@ -60,6 +60,8 @@ const DOMAIN_PREDICATES = {
             'units-calls-available',
             'unit-metrics-history',
         ].includes(q.queryKey[0]),
+    'call-types': (q) =>
+        ['call-types', 'calls', 'call', 'call-sample-fields'].includes(q.queryKey[0]),
     settings: (q) => q.queryKey[0] === 'settings' || q.queryKey[0] === 'publicSettings',
     sodu: (q) => q.queryKey[0] === 'soduSettings',
     personnel: (q) => q.queryKey[0] === 'personnel',
@@ -302,6 +304,59 @@ export const useSocket = () => {
             queryClient.invalidateQueries(['calls']);
             queryClient.invalidateQueries(['calls', 'monitor']);
 
+            if (payload?.id) {
+                queryClient.invalidateQueries(['call', payload.id]);
+            }
+        });
+
+        // ============================================================
+        // ВЫЗОВЫ: пользователю открыли доступ к вызову.
+        // Бэкенд присылает событие только тем, у кого доступ появился
+        // именно сейчас. Показываем крупное окно и играем mp3;
+        // компонент окна слушает это же событие через window.
+        // ============================================================
+        socket.on('call:access_granted', (payload) => {
+            if (payload?.id && typeof window !== 'undefined') {
+                window.dispatchEvent(
+                    new CustomEvent('call:access-granted', { detail: payload })
+                );
+            }
+
+            queryClient.invalidateQueries(['calls']);
+            queryClient.invalidateQueries(['calls', 'monitor']);
+            if (payload?.id) {
+                queryClient.invalidateQueries(['call', payload.id]);
+                queryClient.invalidateQueries(['call-departments', payload.id]);
+            }
+        });
+
+        // Техника привязана к вызову — пользователям доступных подразделений.
+        socket.on('call:units_added', (payload) => {
+            if (payload?.call?.id && typeof window !== 'undefined') {
+                window.dispatchEvent(
+                    new CustomEvent('call:units-added', { detail: payload })
+                );
+            }
+
+            queryClient.invalidateQueries(['calls']);
+            queryClient.invalidateQueries(['calls', 'monitor']);
+            queryClient.invalidateQueries(['units']);
+            queryClient.invalidateQueries(['units-grid']);
+            if (payload?.call?.id) {
+                queryClient.invalidateQueries(['call', payload.call.id]);
+            }
+        });
+
+        // Новый вызов создан пользователем с ограниченным доступом.
+        socket.on('call:created_limited', (payload) => {
+            if (payload?.id && typeof window !== 'undefined') {
+                window.dispatchEvent(
+                    new CustomEvent('call:created-limited', { detail: payload })
+                );
+            }
+
+            queryClient.invalidateQueries(['calls']);
+            queryClient.invalidateQueries(['calls', 'monitor']);
             if (payload?.id) {
                 queryClient.invalidateQueries(['call', payload.id]);
             }

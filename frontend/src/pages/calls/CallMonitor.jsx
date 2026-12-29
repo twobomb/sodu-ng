@@ -21,7 +21,7 @@ import {
     VolumeX,
     Type,
 } from 'lucide-react';
-import { CALL_STATUS_META, FIRE_TYPES, isFalseCallType } from '../../lib/calls';
+import { CALL_STATUS_META } from '../../lib/calls';
 import UnitStatusDialog from '../../components/units/UnitStatusDialog';
 import {
     isCallSoundEnabled,
@@ -426,18 +426,19 @@ const CallMonitor = () => {
                                 ? 'bg-slate-50'
                                 : 'bg-red-50/40';
                         const f = (field) => flash.has(`${call.id}|${field}`);
+                        const blocks = new Set(Array.isArray(call.type_blocks) ? call.type_blocks : []);
                         return (
                             <div key={call.id} className={`rounded-xl border border-slate-200 overflow-hidden ${rowBg} dark:bg-[#1717179e]`} style={{ boxShadow: '4px 11px 20px #00000030' }}>
                                 <div className="px-4 py-2 flex flex-wrap items-center gap-2">
                                     <CallPanelHeader call={call} />
                                     <Badge className={`${sm.badge} text-white`}>{sm.label}</Badge>
-                                    {isFalseCallType(call.type) && (
+                                    {call.is_false_call && (
                                         <Badge className="bg-rose-600 text-white hover:bg-rose-600">
                                             ЛОЖНЫЙ ВЫЗОВ
                                         </Badge>
                                     )}
                                 </div>
-                                <div className="grid grid-cols-[1fr_280px] gap-3 px-4 py-3">
+                                <div className={`grid gap-3 px-4 py-3 ${blocks.has('events') ? 'grid-cols-[1fr_280px]' : 'grid-cols-1'}`}>
                                     <div className="min-w-0 space-y-3">
                                         <CallInfo call={call} f={f} />
                                         {call.description && (
@@ -452,59 +453,65 @@ const CallMonitor = () => {
                                                 </div>
                                             </div>
                                         )}
-                                        <CallOperational call={call} f={f} />
-                                        <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Привлекаемая техника</div>
-                                        {units.length === 0 ? (
-                                            <div className="text-xs text-slate-400 italic">Техника не привлечена</div>
-                                        ) : (
-                                            <div className="space-y-1.5">
-                                                {units.map((unit) => (
-                                                    <div key={unit.unit_id} className="flex items-center gap-2 text-sm">
-                                                        <span className="font-medium text-slate-800 truncate">{unit.unit_name}</span>
-                                                        {unit.department_name && (
-                                                            <span className="text-xs font-semibold text-slate-800 bg-slate-100 rounded px-1.5 py-0.5 truncate">
-                                                                {unit.department_name}
-                                                            </span>
-                                                        )}
-                                                        {(unit.dispatch_at || unit.arrival_at || unit.canceled_at || unit.return_at) && (
-                                                            <span className="text-[10px] text-slate-500 whitespace-nowrap">
-                                                                {[
-                                                                    unit.dispatch_at && `Выезд ${fmt(unit.dispatch_at)}`,
-                                                                    unit.arrival_at && `Приб. ${fmt(unit.arrival_at)}`,
-                                                                    unit.canceled_at && `Отбой ${fmt(unit.canceled_at)}`,
-                                                                    unit.return_at && `Возвр. ${fmt(unit.return_at)}`,
-                                                                ].filter(Boolean).join(' · ')}
-                                                            </span>
-                                                        )}
-                                                        {canChangeStatus ? (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => openStatusDialog(unit)}
-                                                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-white transition-all hover:scale-105 hover:brightness-110 cursor-pointer"
-                                                                style={{ backgroundColor: unit.unit_status_color || '#94a3b8' }}
-                                                                title="Нажмите, чтобы изменить статус"
-                                                            >
-                                                                <span>{unit.unit_status_name || 'Без статуса'}</span>
-                                                            </button>
-                                                        ) : (
-                                                            <Badge variant="outline" className="text-xs" style={{ backgroundColor: unit.unit_status_color || '#94a3b8' }}>
-                                                                {unit.unit_status_name || '—'}
-                                                            </Badge>
-                                                        )}
+                                        {blocks.has('tactical') && <CallOperational call={call} f={f} />}
+                                        {blocks.has('units') && (
+                                            <>
+                                                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Привлекаемая техника</div>
+                                                {units.length === 0 ? (
+                                                    <div className="text-xs text-slate-400 italic">Техника не привлечена</div>
+                                                ) : (
+                                                    <div className="space-y-1.5">
+                                                        {units.map((unit) => (
+                                                            <div key={unit.unit_id} className="flex items-center gap-2 text-sm">
+                                                                <span className="font-medium text-slate-800 truncate">{unit.unit_name}</span>
+                                                                {unit.department_name && (
+                                                                    <span className="text-xs font-semibold text-slate-800 bg-slate-100 rounded px-1.5 py-0.5 truncate">
+                                                                        {unit.department_name}
+                                                                    </span>
+                                                                )}
+                                                                {(unit.dispatch_at || unit.arrival_at || unit.canceled_at || unit.return_at) && (
+                                                                    <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                                                                        {[
+                                                                            unit.dispatch_at && `Выезд ${fmt(unit.dispatch_at)}`,
+                                                                            unit.arrival_at && `Приб. ${fmt(unit.arrival_at)}`,
+                                                                            unit.canceled_at && `Отбой ${fmt(unit.canceled_at)}`,
+                                                                            unit.return_at && `Возвр. ${fmt(unit.return_at)}`,
+                                                                        ].filter(Boolean).join(' · ')}
+                                                                    </span>
+                                                                )}
+                                                                {canChangeStatus ? (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => openStatusDialog(unit)}
+                                                                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-white transition-all hover:scale-105 hover:brightness-110 cursor-pointer"
+                                                                        style={{ backgroundColor: unit.unit_status_color || '#94a3b8' }}
+                                                                        title="Нажмите, чтобы изменить статус"
+                                                                    >
+                                                                        <span>{unit.unit_status_name || 'Без статуса'}</span>
+                                                                    </button>
+                                                                ) : (
+                                                                    <Badge variant="outline" className="text-xs" style={{ backgroundColor: unit.unit_status_color || '#94a3b8' }}>
+                                                                        {unit.unit_status_name || '—'}
+                                                                    </Badge>
+                                                                )}
+                                                            </div>
+                                                        ))}
                                                     </div>
-                                                ))}
-                                            </div>
+                                                )}
+                                            </>
                                         )}
-                                        {FIRE_TYPES.includes(call.type) && (
+                                        {(blocks.has('fire_leaders') || blocks.has('means')) && (
                                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                                <CallFireLeaders call={call} f={f} />
-                                                <CallFireMeans call={call} f={f} />
+                                                {blocks.has('fire_leaders') && <CallFireLeaders call={call} f={f} />}
+                                                {blocks.has('means') && <CallFireMeans call={call} f={f} />}
                                             </div>
                                         )}
-                                        {FIRE_TYPES.includes(call.type) && call.gdzs_used && (
+                                        {blocks.has('gdzs') && call.gdzs_used && (
                                             <CallGdzs call={call} f={f} />
                                         )}
+
                                     </div>
+                                    {blocks.has('events') && (
                                     <div className="border border-slate-200 rounded-lg bg-white/70 flex flex-col max-h-64">
                                         <div className="px-2 py-1.5 text-[10px] uppercase tracking-wider font-semibold text-slate-500 sticky top-0 bg-slate-50 border-b border-slate-100">
                                             Ход событий
@@ -522,6 +529,7 @@ const CallMonitor = () => {
                                             </div>
                                         )}
                                     </div>
+                                    )}
                                 </div>
                             </div>
                         );
