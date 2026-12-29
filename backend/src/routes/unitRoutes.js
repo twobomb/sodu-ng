@@ -19,6 +19,12 @@ const {
     getGridData
 } = require('../controllers/unitController');
 const { setUnitPersonnel } = require('../controllers/personnelController');
+const {
+    listRepairs,
+    createRepair,
+    updateRepair,
+    deleteRepair,
+} = require('../controllers/unitRepairController');
 
 router.use(authenticate);
 
@@ -72,5 +78,11 @@ router.post(
 router.delete('/:id', requirePermission('units.delete'), deleteUnit);
 // Привязка людей к технике (личный состав того же подразделения)
 router.put('/:id/personnel', requirePermission('personnel.update'), setUnitPersonnel);
+
+// ----- Ремонты техники -----
+router.get('/:id/repairs', requirePermission('units.view'), listRepairs);
+router.post('/:id/repairs', requirePermission('units.repairs_add'), createRepair);
+router.put('/repairs/:repairId', requirePermission('units.repairs_manage'), updateRepair);
+router.delete('/repairs/:repairId', requirePermission('units.repairs_manage'), deleteRepair);
 
 module.exports = router;

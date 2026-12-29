@@ -149,6 +149,44 @@ export const useDeleteUnitStatus = () => {
 };
 
 // ============================================================
+// РЕМОНТЫ ТЕХНИКИ
+// ============================================================
+export const useUnitRepairs = (unitId, enabled = true) =>
+    useQuery({
+        queryKey: ['unit-repairs', unitId],
+        queryFn: () => api.getUnitRepairs(unitId).then((r) => r.data),
+        enabled: !!unitId && enabled,
+        staleTime: 10 * 1000,
+    });
+
+export const useCreateUnitRepair = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: ({ unitId, data }) => api.createUnitRepair(unitId, data),
+        onSuccess: (_res, vars) =>
+            qc.invalidateQueries(['unit-repairs', vars.unitId]),
+    });
+};
+
+export const useUpdateUnitRepair = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: ({ repairId, data }) => api.updateUnitRepair(repairId, data),
+        onSuccess: (_res, vars) =>
+            qc.invalidateQueries(['unit-repairs', vars.unitId]),
+    });
+};
+
+export const useDeleteUnitRepair = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: ({ repairId }) => api.deleteUnitRepair(repairId),
+        onSuccess: (_res, vars) =>
+            qc.invalidateQueries(['unit-repairs', vars.unitId]),
+    });
+};
+
+// ============================================================
 // СМЕНА СТАТУСА ТЕХНИКИ
 // ============================================================
 export const useChangeUnitStatus = () => {

@@ -158,6 +158,14 @@ export const useAddCallEvent = () => {
     });
 };
 
+export const useUpdateCallEvent = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, eventId, data }) => api.updateCallEvent(id, eventId, data),
+        onSuccess: () => invalidateCalls(qc),
+    });
+};
+
 export const useDeleteCallEvent = () => {
     const qc = useQueryClient();
     return useMutation({

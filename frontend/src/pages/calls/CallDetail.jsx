@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useBlocker } from 'react-router-dom';
-import { useCall, useUpdateCall, useDeleteCall, useRestoreCall, useUpdateCallIdentity, useUpdateCallCloseDate, useSetCallStatus, useSetCallUnits, useAddCallEvent, useDeleteCallEvent, useCallDepartments, useSetCallDepartments, useEventTemplates, useCreateEventTemplate, useDeleteEventTemplate, useObjectTemplates, useCreateObjectTemplate, useDeleteObjectTemplate, useRtpPositionTemplates, useCreateRtpPositionTemplate, useDeleteRtpPositionTemplate, useCallHistory } from '../../hooks/useCalls';
+import { useCall, useUpdateCall, useDeleteCall, useRestoreCall, useUpdateCallIdentity, useUpdateCallCloseDate, useSetCallStatus, useSetCallUnits, useAddCallEvent, useUpdateCallEvent, useDeleteCallEvent, useCallDepartments, useSetCallDepartments, useEventTemplates, useCreateEventTemplate, useDeleteEventTemplate, useObjectTemplates, useCreateObjectTemplate, useDeleteObjectTemplate, useRtpPositionTemplates, useCreateRtpPositionTemplate, useDeleteRtpPositionTemplate, useCallHistory } from '../../hooks/useCalls';
 import { useUnits, useUnitStatuses, useChangeUnitStatus, useAvailableCalls } from '../../hooks/useUnits';
 import { useDepartments } from '../../hooks/useDepartments';
 import { useAuth } from '../../context/AuthContext';
@@ -426,6 +426,7 @@ const UnitCallControl = ({ unit, statuses, calls, canEdit, currentCallId, callSt
             <UnitStatusDialog
                 open={dialogOpen}
                 onOpenChange={setDialogOpen}
+                unitId={unit.unit_id}
                 unitName={unit.unit_name}
                 statuses={statuses}
                 calls={calls}
@@ -521,6 +522,7 @@ const CallDetail = () => {
     const setStatus = useSetCallStatus();
     const setUnits = useSetCallUnits();
     const addEvent = useAddCallEvent();
+    const updateEvent = useUpdateCallEvent();
     const deleteEvent = useDeleteCallEvent();
     const templatesQuery = useEventTemplates();
     const createTemplate = useCreateEventTemplate();
@@ -912,6 +914,8 @@ const CallDetail = () => {
     const [eventOpen, setEventOpen] = useState(false);
     const [eventAt, setEventAt] = useState(nowLocalInput());
     const [eventText, setEventText] = useState('');
+    // id редактируемого события; null — диалог в режиме добавления
+    const [eventEditId, setEventEditId] = useState(null);
     const [eventToDelete, setEventToDelete] = useState(null);
     const [leaderToDelete, setLeaderToDelete] = useState(null);
     // Открытый список предустановленных должностей РТП (индекс строки или null)
@@ -922,14 +926,34 @@ const CallDetail = () => {
     const [gdzsToDelete, setGdzsToDelete] = useState(null);
 
     const openEventDialog = () => {
+        setEventEditId(null);
         setEventAt(nowLocalInput());
         setEventText('');
         setEventOpen(true);
     };
+    const openEventEditDialog = (ev) => {
+        setEventEditId(ev.id);
+        setEventAt(toLocalInput(ev.event_at) || nowLocalInput());
+        setEventText(ev.text || '');
+        setEventOpen(true);
+    };
     const handleAddEvent = () => {
-        if (!eventText.trim() || addEvent.isPending) return;
+        if (!eventText.trim() || !eventAt || addEvent.isPending || updateEvent.isPending) return;
+        const data = { event_at: toIso(eventAt), text: eventText.trim() };
+        if (eventEditId) {
+            updateEvent.mutate(
+                { id, eventId: eventEditId, data },
+                {
+                    onSuccess: () => {
+                        setEventOpen(false);
+                        setEventEditId(null);
+                    },
+                }
+            );
+            return;
+        }
         addEvent.mutate(
-            { id, data: { event_at: toIso(eventAt), text: eventText.trim() } },
+            { id, data },
             { onSuccess: () => setEventOpen(false) }
         );
     };
@@ -2051,9 +2075,14 @@ const CallDetail = () => {
                                         <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">{formatDateTime(ev.event_at)}</span>
                                         <span className="text-[11px] text-slate-400 truncate flex-1">· {ev.author_username || '—'}</span>
                                         {canEdit && (
-                                            <Button variant="ghost" size="sm" onClick={() => setEventToDelete(ev.id)} className="h-6 w-6 p-0 text-red-500 hover:text-red-700" title="Удалить событие">
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
+                                            <>
+                                                <Button variant="ghost" size="sm" onClick={() => openEventEditDialog(ev)} className="h-6 w-6 p-0 text-slate-500 hover:text-slate-800" title="Редактировать событие">
+                                                    <Pencil className="h-3.5 w-3.5" />
+                                                </Button>
+                                                <Button variant="ghost" size="sm" onClick={() => setEventToDelete(ev.id)} className="h-6 w-6 p-0 text-red-500 hover:text-red-700" title="Удалить событие">
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                </Button>
+                                            </>
                                         )}
                                     </div>
                                     <p className="text-sm whitespace-pre-wrap mt-1">{ev.text}</p>
@@ -2189,10 +2218,10 @@ const CallDetail = () => {
                 </AlertDialogContent>
             </AlertDialog>
 
-            {/* Диалог добавления события */}
-            <Dialog open={eventOpen} onOpenChange={setEventOpen}>
+            {/* Диалог добавления/редактирования события */}
+            <Dialog open={eventOpen} onOpenChange={(o) => { setEventOpen(o); if (!o) setEventEditId(null); }}>
                 <DialogContent className="sm:max-w-3xl rounded-2xl">
-                    <DialogHeader><DialogTitle className="text-xl">Добавить ход событий</DialogTitle></DialogHeader>
+                    <DialogHeader><DialogTitle className="text-xl">{eventEditId ? 'Редактировать ход событий' : 'Добавить ход событий'}</DialogTitle></DialogHeader>
                     <div className="grid sm:grid-cols-2 gap-4 py-4 items-start">
                         {/* Левая колонка: ввод */}
                         <div className="space-y-3">
@@ -2278,8 +2307,8 @@ const CallDetail = () => {
                         </div>
                     </div>
                     <DialogFooter>
-                        <Button type="button" variant="outline" onClick={() => setEventOpen(false)} className="rounded-lg">Отмена</Button>
-                        <Button type="button" onClick={handleAddEvent} disabled={addEvent.isPending || !eventText.trim()} className="rounded-lg bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700">{addEvent.isPending ? 'Сохранение...' : 'Добавить'}</Button>
+                        <Button type="button" variant="outline" onClick={() => { setEventOpen(false); setEventEditId(null); }} className="rounded-lg">Отмена</Button>
+                        <Button type="button" onClick={handleAddEvent} disabled={addEvent.isPending || updateEvent.isPending || !eventText.trim() || !eventAt} className="rounded-lg bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700">{(addEvent.isPending || updateEvent.isPending) ? 'Сохранение...' : eventEditId ? 'Сохранить' : 'Добавить'}</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

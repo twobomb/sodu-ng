@@ -526,6 +526,17 @@ const addCallEvent = async (callId, userId, { event_at, text }) => {
     return res.rows[0];
 };
 
+const updateCallEvent = async (callId, eventId, { event_at, text }) => {
+    const res = await pool.query(
+        `UPDATE call_events
+         SET event_at = $3, text = $4
+         WHERE id = $1 AND call_id = $2
+         RETURNING *`,
+        [eventId, callId, event_at, text]
+    );
+    return res.rows[0] || null;
+};
+
 const deleteCallEvent = async (callId, eventId) => {
     const res = await pool.query(
         `DELETE FROM call_events WHERE id = $1 AND call_id = $2 RETURNING id`,
@@ -668,6 +679,7 @@ module.exports = {
     setCallStatus,
     setCallUnits,
     addCallEvent,
+    updateCallEvent,
     deleteCallEvent,
     getCallDepartments,
     setCallDepartments,

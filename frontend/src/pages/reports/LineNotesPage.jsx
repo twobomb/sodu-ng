@@ -1,4 +1,4 @@
-import { useMemo, useState, useCallback } from 'react';
+import { useMemo, useState, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { ru } from 'react-day-picker/locale';
@@ -67,6 +67,35 @@ const readTpsgOfficers = (userId) => {
 const writeTpsgOfficers = (userId, officers) => {
     try {
         localStorage.setItem(tpsgOfficersKey(userId), JSON.stringify(officers));
+    } catch {
+        // localStorage может быть недоступен — просто не запоминаем
+    }
+};
+
+// Ширина левой панели «Подразделения» на странице «Строевая записка»:
+// запоминается для пользователя в localStorage, панель можно раздвигать мышью.
+const deptPanelWidthKey = (userId) => `lineNotesDeptPanelWidth:${userId || 'anonymous'}`;
+const DEFAULT_DEPT_PANEL_WIDTH = 340;
+const MIN_DEPT_PANEL_WIDTH = 240;
+const MAX_DEPT_PANEL_WIDTH = 560;
+
+const clampDeptPanelWidth = (value) =>
+    Math.min(MAX_DEPT_PANEL_WIDTH, Math.max(MIN_DEPT_PANEL_WIDTH, Math.round(value)));
+
+const readDeptPanelWidth = (userId) => {
+    try {
+        const raw = localStorage.getItem(deptPanelWidthKey(userId));
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed > 0) return clampDeptPanelWidth(parsed);
+    } catch {
+        // localStorage может быть недоступен — используем ширину по умолчанию
+    }
+    return DEFAULT_DEPT_PANEL_WIDTH;
+};
+
+const writeDeptPanelWidth = (userId, width) => {
+    try {
+        localStorage.setItem(deptPanelWidthKey(userId), String(clampDeptPanelWidth(width)));
     } catch {
         // localStorage может быть недоступен — просто не запоминаем
     }
@@ -690,7 +719,56 @@ const LineNotesPage = () => {
     const [departmentId, setDepartmentId] = useState('');
     const [selectedDate, setSelectedDate] = useState(() => new Date());
     const [deptQuery, setDeptQuery] = useState('');
+    const [deptPanelWidth, setDeptPanelWidth] = useState(() => readDeptPanelWidth(user?.id));
+    const latestDeptPanelWidthRef = useRef(deptPanelWidth);
     const dateStr = toDateStr(selectedDate);
+
+    const updateDeptPanelWidth = useCallback((value) => {
+        const next = clampDeptPanelWidth(value);
+        latestDeptPanelWidthRef.current = next;
+        setDeptPanelWidth(next);
+    }, []);
+
+    const saveDeptPanelWidth = useCallback(() => {
+        writeDeptPanelWidth(user?.id, latestDeptPanelWidthRef.current);
+    }, [user?.id]);
+
+    const handleDeptResizeStart = (e) => {
+        if (e.button !== undefined && e.button !== 0) return;
+        e.preventDefault();
+        const startX = e.clientX;
+        const startWidth = deptPanelWidth;
+        document.body.style.cursor = 'col-resize';
+        document.body.style.userSelect = 'none';
+        const onMove = (ev) => updateDeptPanelWidth(startWidth + (ev.clientX - startX));
+        const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+            document.body.style.cursor = '';
+            document.body.style.userSelect = '';
+            saveDeptPanelWidth();
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+    };
+
+    const handleDeptResizeKeyDown = (e) => {
+        if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            updateDeptPanelWidth(deptPanelWidth - 16);
+            saveDeptPanelWidth();
+        } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            updateDeptPanelWidth(deptPanelWidth + 16);
+            saveDeptPanelWidth();
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            updateDeptPanelWidth(DEFAULT_DEPT_PANEL_WIDTH);
+            saveDeptPanelWidth();
+        }
+    };
 
     // Полный плоский список в иерархическом порядке: корневое → его дети →
     // внуки, в любую глубину. Строим дерево ПЕРВЫМ из всех подразделений,
@@ -1152,9 +1230,12 @@ const LineNotesPage = () => {
             </div>
 
             <Card>
-                <CardContent className="flex flex-col lg:flex-row gap-6 items-stretch">
+                <CardContent className="flex flex-col lg:flex-row gap-4 items-stretch">
                     {/* Список подразделений */}
-                    <div className="w-full lg:w-64 shrink-0 flex flex-col">
+                    <div
+                        className="w-full lg:shrink-0 lg:w-[var(--dept-panel-w)] flex flex-col"
+                        style={{ '--dept-panel-w': `${deptPanelWidth}px` }}
+                    >
                         <Label className="mb-2">Подразделения</Label>
                         <div className="relative mb-2">
                             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
@@ -1210,7 +1291,9 @@ const LineNotesPage = () => {
                                             }`}
                                         >
                                             <Building2 className="h-4 w-4 shrink-0" />
-                                            <span className="flex-1 truncate">{d.name}</span>
+                                            <span className="flex-1 truncate" title={d.name}>
+                                                {d.name}
+                                            </span>
                                             {badge}
                                         </button>
                                     );
@@ -1219,8 +1302,26 @@ const LineNotesPage = () => {
                         </div>
                     </div>
 
+                    {/* Ручка изменения ширины панели подразделений (только на широком экране) */}
+                    <div
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label="Изменить ширину панели подразделений"
+                        tabIndex={0}
+                        title="Потяните мышью, чтобы изменить ширину. Двойной клик или Enter — сбросить"
+                        onPointerDown={handleDeptResizeStart}
+                        onDoubleClick={() => {
+                            updateDeptPanelWidth(DEFAULT_DEPT_PANEL_WIDTH);
+                            saveDeptPanelWidth();
+                        }}
+                        onKeyDown={handleDeptResizeKeyDown}
+                        className="hidden lg:flex w-2 shrink-0 cursor-col-resize touch-none select-none items-center justify-center rounded-full hover:bg-orange-100 active:bg-orange-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 transition-colors"
+                    >
+                        <span className="h-10 w-0.5 rounded-full bg-slate-300" />
+                    </div>
+
                     {/* Календарь */}
-                    <div className="flex-1 flex flex-wrap items-start gap-6">
+                    <div className="flex-1 min-w-0 flex flex-wrap items-start gap-6">
                         <Calendar
                             mode="single"
                             numberOfMonths={1}

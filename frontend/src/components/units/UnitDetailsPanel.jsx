@@ -71,6 +71,9 @@ const UnitDetailsPanel = ({ unit, onClose }) => {
                     status_id: payload.status_id,
                     call_id: payload.call_id,
                     add_event: payload.add_event,
+                    repair_started_at: payload.repair_started_at,
+                    repair_description: payload.repair_description,
+                    confirm_close_repair: payload.confirm_close_repair,
                 },
             },
             {
@@ -297,6 +300,7 @@ const UnitDetailsPanel = ({ unit, onClose }) => {
             <UnitStatusDialog
                 open={statusDialogOpen}
                 onOpenChange={setStatusDialogOpen}
+                unitId={unit.id}
                 unitName={unit.name}
                 statuses={statuses || []}
                 calls={Array.isArray(availableCalls) ? availableCalls : []}

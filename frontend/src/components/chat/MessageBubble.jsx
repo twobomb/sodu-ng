@@ -87,13 +87,21 @@ const MessageBubble = ({ message, conversation, members, onReply, onEdit }) => {
     const [openImage, setOpenImage] = useState(null);
 
     const isOwn = message.user_id === user?.id;
+    const time = message.created_at
+        ? format(new Date(message.created_at), 'HH:mm', { locale: ru })
+        : '';
 
     // -------- Системное сообщение --------
     if (message.content_type === 'system') {
         return (
             <div className="flex justify-center my-2">
-                <div className="text-[11px] text-slate-500 bg-white px-3 py-1.5 rounded-full shadow-sm border border-slate-100 max-w-[80%] text-center">
-                    {message.content}
+                <div className="text-[11px] text-slate-500 bg-white px-3 py-1.5 rounded-full shadow-sm border border-slate-100 max-w-[80%] text-center flex items-center gap-2">
+                    <span>{message.content}</span>
+                    {time && (
+                        <span className="shrink-0 text-[10px] text-slate-400 whitespace-nowrap">
+                            {time}
+                        </span>
+                    )}
                 </div>
             </div>
         );
@@ -106,7 +114,6 @@ const MessageBubble = ({ message, conversation, members, onReply, onEdit }) => {
 
     const displayName =
         message.display_name || message.username || 'Удалённый пользователь';
-    const time = format(new Date(message.created_at), 'HH:mm', { locale: ru });
 
     const isGroupOrChannel =
         conversation?.type === 'channel' || conversation?.type === 'group';

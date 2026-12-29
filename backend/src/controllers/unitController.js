@@ -1,4 +1,5 @@
 const unitService = require('../services/unitService');
+const unitRepairService = require('../services/unitRepairService');
 const callHistoryService = require('../services/callHistoryService');
 const pool = require('../db/pool');
 const asyncHandler = require('../utils/asyncHandler');
@@ -62,6 +63,12 @@ const changeStatusSchema = Joi.object({
     clear_canceled: Joi.boolean().default(false),
     return_at: Joi.string().allow('', null),
     add_event: Joi.boolean().default(false),
+    // Ремонт: при переводе в статус «В ремонте» создаётся запись ремонта
+    repair_started_at: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).allow('', null),
+    repair_description: Joi.string().max(2000).allow('', null),
+    // При выходе из ремонта: true — закрыть открытый ремонт текущей датой,
+    // false — оставить ремонт открытым. Не передан — требуется подтверждение.
+    confirm_close_repair: Joi.boolean().allow(null),
 });
 
 const updateMetricsSchema = Joi.object({
@@ -328,6 +335,49 @@ const changeStatus = asyncHandler(async (req, res) => {
             }
         }
 
+        // ---------- Ремонты: проверки перед сменой статуса ----------
+        const normStatus = (s) => String(s || '').trim().toLowerCase().replace(/ё/g, 'е');
+        const selectedStatusRes = await pool.query(
+            'SELECT name FROM unit_statuses WHERE id = $1',
+            [value.status_id]
+        );
+        if (!selectedStatusRes.rows.length) {
+            return res.status(400).json({ error: 'Статус не найден' });
+        }
+        const selectedStatusName = selectedStatusRes.rows[0].name;
+        const isRepairSelected = normStatus(selectedStatusName) === 'в ремонте';
+        const isRepairCurrent = normStatus(existing.status_name) === 'в ремонте';
+        const statusWillChange = String(existing.status_id || '') !== String(value.status_id);
+
+        const openRepair = statusWillChange ? await unitRepairService.findOpen(id) : null;
+
+        // Перевод в «В ремонте» создаёт ремонт — нужно право на добавление
+        if (
+            statusWillChange &&
+            isRepairSelected &&
+            !isRepairCurrent &&
+            !callExistsPermissionInUnitApi(req, 'units.repairs_add')
+        ) {
+            return res.status(403).json({
+                error: 'Недостаточно прав для добавления ремонта',
+            });
+        }
+
+        // Выход из ремонта при незакрытом ремонте — требуется подтверждение
+        if (
+            statusWillChange &&
+            isRepairCurrent &&
+            !isRepairSelected &&
+            openRepair &&
+            value.confirm_close_repair === undefined
+        ) {
+            return res.status(409).json({
+                error: 'У техники есть незакрытый ремонт',
+                requires_repair_close_confirmation: true,
+                repair: openRepair,
+            });
+        }
+
         const result = await unitService.changeStatus(
             id,
             value.status_id,
@@ -351,6 +401,27 @@ const changeStatus = asyncHandler(async (req, res) => {
             };
             const status = result.reason === 'not_found' ? 404 : 400;
             return res.status(status).json({ error: messages[result.reason] });
+        }
+
+        // Ремонты: создание при переводе в «В ремонте» и закрытие при выходе
+        if (!result.noChange) {
+            if (isRepairSelected && !isRepairCurrent) {
+                await unitRepairService.createRepair({
+                    unitId: id,
+                    startedAt: value.repair_started_at || null,
+                    endedAt: null,
+                    description: value.repair_description || null,
+                    createdBy: user.id,
+                });
+            }
+            if (
+                isRepairCurrent &&
+                !isRepairSelected &&
+                openRepair &&
+                value.confirm_close_repair === true
+            ) {
+                await unitRepairService.closeOpenRepair(id);
+            }
         }
 
         // Журнал вызова: изменение времени выезда / прибытия / возвращения техники

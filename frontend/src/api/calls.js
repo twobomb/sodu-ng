@@ -21,6 +21,8 @@ export const setCallUnits = (id, unitIds) =>
     apiClient.put(`/calls/${id}/units`, { unit_ids: unitIds });
 export const addCallEvent = (id, data) =>
     apiClient.post(`/calls/${id}/events`, data);
+export const updateCallEvent = (id, eventId, data) =>
+    apiClient.put(`/calls/${id}/events/${eventId}`, data);
 export const deleteCallEvent = (id, eventId) =>
     apiClient.delete(`/calls/${id}/events/${eventId}`);
 export const getCallDepartments = (id) => apiClient.get(`/calls/${id}/departments`);

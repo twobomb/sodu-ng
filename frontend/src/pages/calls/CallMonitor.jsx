@@ -339,6 +339,9 @@ const CallMonitor = () => {
                     status_id: payload.status_id,
                     call_id: payload.call_id,
                     add_event: payload.add_event,
+                    repair_started_at: payload.repair_started_at,
+                    repair_description: payload.repair_description,
+                    confirm_close_repair: payload.confirm_close_repair,
                 },
             },
             {
@@ -589,6 +592,7 @@ const CallMonitor = () => {
                 onOpenChange={(open) => {
                     if (!open) setPendingStatus(null);
                 }}
+                unitId={pendingStatus?.unit.unit_id}
                 unitName={pendingStatus?.unit.unit_name || ''}
                 statuses={statusList}
                 calls={Array.isArray(availableCalls) ? availableCalls : []}

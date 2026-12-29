@@ -47,12 +47,14 @@ import {
     GripVertical,
     MousePointer2,
     Users,
+    Wrench,
 } from 'lucide-react';
 import UnitForm from '../../components/UnitForm';
 import SearchableSelect from '@/components/ui/searchable-select';
 import UnitMetricsHistoryDialog from '../../components/units/UnitMetricsHistoryDialog';
 import UnitMetricsEditDialog from '../../components/units/UnitMetricsEditDialog';
 import UnitStatusDialog from '../../components/units/UnitStatusDialog';
+import UnitRepairsDialog from '../../components/units/UnitRepairsDialog';
 import UnitPersonnelDialog from '../../components/units/UnitPersonnelDialog';
 import { usePersonnel, useSetUnitPersonnel } from '../../hooks/usePersonnel';
 
@@ -142,6 +144,7 @@ const UnitsList = () => {
     const [metricsEditUnit, setMetricsEditUnit] = useState(null);
     const [statusUnit, setStatusUnit] = useState(null);
     const [statusError, setStatusError] = useState('');
+    const [repairsUnit, setRepairsUnit] = useState(null);
     const [personnelUnit, setPersonnelUnit] = useState(null);
     const [personnelError, setPersonnelError] = useState('');
 
@@ -314,6 +317,9 @@ const UnitsList = () => {
                     status_id: payload.status_id,
                     call_id: payload.call_id,
                     add_event: payload.add_event,
+                    repair_started_at: payload.repair_started_at,
+                    repair_description: payload.repair_description,
+                    confirm_close_repair: payload.confirm_close_repair,
                 },
             },
             {
@@ -575,6 +581,15 @@ const UnitsList = () => {
                                                             <History className="h-4 w-4" />
                                                         </Button>
                                                     )}
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        onClick={() => setRepairsUnit(unit)}
+                                                        className="h-8 w-8 p-0 text-slate-500 hover:text-orange-600 hover:bg-orange-50"
+                                                        title="История ремонтов"
+                                                    >
+                                                        <Wrench className="h-4 w-4" />
+                                                    </Button>
                                                     {canEdit && (
                                                         <Button
                                                             variant="ghost"
@@ -662,6 +677,14 @@ const UnitsList = () => {
                 unit={metricsEditUnit}
             />
 
+            <UnitRepairsDialog
+                open={!!repairsUnit}
+                onOpenChange={(open) => {
+                    if (!open) setRepairsUnit(null);
+                }}
+                unit={repairsUnit}
+            />
+
             <UnitStatusDialog
                 open={!!statusUnit}
                 onOpenChange={(open) => {
@@ -671,6 +694,7 @@ const UnitsList = () => {
                     }
                 }}
                 unitName={statusUnit?.name}
+                unitId={statusUnit?.id}
                 statuses={statusList}
                 calls={Array.isArray(availableCalls) ? availableCalls : []}
                 currentStatusId={statusUnit?.status_id}

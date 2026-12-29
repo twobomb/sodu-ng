@@ -17,6 +17,7 @@ const {
     setCallStatus,
     setCallUnits,
     addCallEvent,
+    updateCallEvent,
     deleteCallEvent,
     getCallDepartments,
     setCallDepartments,
@@ -110,6 +111,7 @@ router.put('/:id/status', requirePermission('calls.update_status'), setCallStatu
 // удаление единицы дополнительно требует calls.remove_units (проверяется в контроллере)
 router.put('/:id/units', requireCallUpdate, setCallUnits);
 router.post('/:id/events', requireCallUpdate, addCallEvent);
+router.put('/:id/events/:eventId', requireCallUpdate, updateCallEvent);
 router.delete('/:id/events/:eventId', requireCallUpdate, deleteCallEvent);
 
 module.exports = router;

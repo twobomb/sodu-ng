@@ -10,6 +10,20 @@ import {
     DialogTitle,
     DialogFooter,
 } from '@/components/ui/dialog';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { getUnitRepairs } from '../../api/units';
+import { serverNowLocalInput } from '../../lib/serverTime';
+
+const todayIso = () => serverNowLocalInput().slice(0, 10);
 
 const callLabel = (c) => {
     const parts = [];
@@ -108,6 +122,7 @@ const InlineCallSelect = ({ options, value, onChange, disabled }) => {
 const UnitStatusDialog = ({
     open,
     onOpenChange,
+    unitId,
     unitName,
     statuses,
     calls = [],
@@ -120,6 +135,13 @@ const UnitStatusDialog = ({
     const [statusId, setStatusId] = useState(currentStatusId || '');
     const [callId, setCallId] = useState(defaultCallId || '');
     const [addEvent, setAddEvent] = useState(true);
+    // Ремонт: при переводе в статус «В ремонте»
+    const [repairStart, setRepairStart] = useState(todayIso);
+    const [repairDesc, setRepairDesc] = useState('');
+    // Подтверждение закрытия открытого ремонта при выходе из «В ремонте»
+    const [repairQuestionOpen, setRepairQuestionOpen] = useState(false);
+    const [pendingPayload, setPendingPayload] = useState(null);
+    const [checkingRepair, setCheckingRepair] = useState(false);
 
     // При каждом открытии подставляем текущий статус и текущий вызов техники
     useEffect(() => {
@@ -127,11 +149,19 @@ const UnitStatusDialog = ({
             // eslint-disable-next-line react-hooks/set-state-in-effect
             setStatusId(currentStatusId || '');
             setCallId(defaultCallId || '');
+            setRepairStart(todayIso());
+            setRepairDesc('');
+            setRepairQuestionOpen(false);
+            setPendingPayload(null);
         }
     }, [open, currentStatusId, defaultCallId]);
 
     const selStatus = statuses.find((s) => s.id === statusId);
+    const currentStatus = statuses.find((s) => s.id === currentStatusId);
     const isDispatch = selStatus?.group_kind === 'dispatch';
+    const normName = (v) => String(v || '').trim().toLowerCase().replace(/ё/g, 'е');
+    const isRepairSelected = normName(selStatus?.name) === 'в ремонте';
+    const isRepairCurrent = normName(currentStatus?.name) === 'в ремонте';
 
     const callOptions = useMemo(
         () =>
@@ -149,17 +179,56 @@ const UnitStatusDialog = ({
         [calls]
     );
 
-    const handleSubmit = () => {
-        if (!statusId) return;
-        onSubmit({
+    const handleSubmit = async () => {
+        if (!statusId || checkingRepair) return;
+        if (isRepairSelected && !repairStart) return;
+
+        const base = {
             status_id: statusId,
             call_id: isDispatch ? (callId || null) : null,
             add_event: isDispatch ? addEvent : false,
-        });
+            ...(isRepairSelected
+                ? {
+                      repair_started_at: repairStart || null,
+                      repair_description: repairDesc || null,
+                  }
+                : {}),
+        };
+
+        // Выход из ремонта: если есть незакрытый ремонт — спрашиваем,
+        // проставить ли дату окончания.
+        if (isRepairCurrent && !isRepairSelected && unitId) {
+            setCheckingRepair(true);
+            try {
+                const res = await getUnitRepairs(unitId);
+                const rows = Array.isArray(res.data) ? res.data : [];
+                const open = rows.find((r) => !r.ended_at);
+                if (open) {
+                    setPendingPayload(base);
+                    setRepairQuestionOpen(true);
+                    return;
+                }
+            } catch {
+                // Не удалось проверить — просто меняем статус без закрытия ремонта
+            } finally {
+                setCheckingRepair(false);
+            }
+            base.confirm_close_repair = false;
+        }
+
+        onSubmit(base);
+    };
+
+    const answerRepairClose = (close) => {
+        setRepairQuestionOpen(false);
+        if (!pendingPayload) return;
+        onSubmit({ ...pendingPayload, confirm_close_repair: !!close });
+        setPendingPayload(null);
     };
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
+        <>
+            <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="sm:max-w-lg rounded-2xl">
                 <DialogHeader>
                     <DialogTitle className="text-lg">Смена статуса: {unitName}</DialogTitle>
@@ -172,6 +241,32 @@ const UnitStatusDialog = ({
                             {statuses.map((s) => <NativeSelectOption key={s.id} value={s.id}>{s.name}</NativeSelectOption>)}
                         </NativeSelect>
                     </div>
+
+                    {isRepairSelected && (
+                        <div className="grid gap-3 sm:grid-cols-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                            <div className="space-y-2">
+                                <Label>Дата начала ремонта</Label>
+                                <input
+                                    type="date"
+                                    value={repairStart}
+                                    onChange={(e) => setRepairStart(e.target.value)}
+                                    disabled={pending}
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+                                />
+                            </div>
+                            <div className="space-y-2">
+                                <Label>Описание ремонта</Label>
+                                <input
+                                    type="text"
+                                    value={repairDesc}
+                                    onChange={(e) => setRepairDesc(e.target.value)}
+                                    disabled={pending}
+                                    placeholder="Что ремонтируется..."
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+                                />
+                            </div>
+                        </div>
+                    )}
 
                     {isDispatch && (
                         <div className="space-y-2">
@@ -202,7 +297,7 @@ const UnitStatusDialog = ({
                     <Button type="button" variant="outline" onClick={() => onOpenChange(false)} className="rounded-lg">Отмена</Button>
                     <Button
                         type="button"
-                        disabled={!statusId || pending}
+                        disabled={!statusId || pending || checkingRepair || (isRepairSelected && !repairStart)}
                         onClick={handleSubmit}
                         className="rounded-lg bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700"
                     >
@@ -211,7 +306,37 @@ const UnitStatusDialog = ({
                     </Button>
                 </DialogFooter>
             </DialogContent>
-        </Dialog>
+            </Dialog>
+
+            <AlertDialog
+                open={repairQuestionOpen}
+                onOpenChange={(o) => {
+                    if (!o) {
+                        setRepairQuestionOpen(false);
+                        setPendingPayload(null);
+                    }
+                }}
+            >
+                <AlertDialogContent className="rounded-2xl">
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Закрыть последний ремонт?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            Техника выходит из статуса «В ремонте», но у последнего ремонта не
+                            указана дата окончания. Проставить дату окончания автоматически
+                            (сегодняшним числом)?
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel onClick={() => answerRepairClose(false)} className="rounded-lg">
+                            Нет
+                        </AlertDialogCancel>
+                        <AlertDialogAction onClick={() => answerRepairClose(true)} className="rounded-lg">
+                            Да
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+        </>
     );
 };
 

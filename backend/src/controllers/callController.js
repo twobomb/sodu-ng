@@ -632,6 +632,53 @@ const addCallEvent = asyncHandler(async (req, res) => {
 });
 
 // ============================================================
+// PUT /api/calls/:id/events/:eventId — редактировать ход событий
+// Права те же, что и на удаление события (canEditCall).
+// ============================================================
+const updateCallEvent = asyncHandler(async (req, res) => {
+    const { id, eventId } = req.params;
+    const { error, value } = addEventSchema.validate(req.body);
+    if (error) {
+        return res.status(400).json({ error: error.details[0].message });
+    }
+
+    try {
+        const call = await callService.getCallById(id);
+        if (!call) return res.status(404).json({ error: 'Вызов не найден' });
+
+        if (!canEditCall(req, call)) {
+            return res.status(403).json({
+                error: call.status === 'closed'
+                    ? 'Вызов закрыт. Редактировать могут только пользователи с правом правки закрытых вызовов.'
+                    : 'Недостаточно прав для редактирования событий',
+            });
+        }
+
+        const event = await callService.updateCallEvent(id, eventId, value);
+        if (!event) return res.status(404).json({ error: 'Событие не найдено' });
+
+        await callHistoryService.addEntry({
+            callId: id,
+            userId: req.user.id,
+            username: req.user.username,
+            action: callHistoryService.ACTIONS.EVENTS,
+            note: 'Изменён элемент хода событий',
+        });
+
+        const io = req.app.get('io');
+        emitForceRefresh(io, 'calls');
+        res.json(event);
+    } catch (err) {
+        logger.error(`Ошибка изменения события вызова ${id}: ` + err.message, {
+            stack: err.stack,
+            body: req.body,
+            user: req.user?.id,
+        });
+        res.status(500).json({ error: 'Ошибка изменения события' });
+    }
+});
+
+// ============================================================
 // DELETE /api/calls/:id/events/:eventId
 // ============================================================
 const deleteCallEvent = asyncHandler(async (req, res) => {
@@ -1053,6 +1100,7 @@ module.exports = {
     setCallStatus,
     setCallUnits,
     addCallEvent,
+    updateCallEvent,
     deleteCallEvent,
     getCallDepartments,
     setCallDepartments,

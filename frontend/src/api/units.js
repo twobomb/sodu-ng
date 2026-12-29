@@ -21,6 +21,14 @@ export const getUnitHistory = (id, params = {}) =>
     apiClient.get(`/units/${id}/history`, { params });
 export const getUnitMetricsHistory = (id, metric = null) =>
     apiClient.get(`/units/${id}/metrics-history`, { params: metric ? { metric } : {} });
+// ----- Ремонты техники -----
+export const getUnitRepairs = (id) => apiClient.get(`/units/${id}/repairs`);
+export const createUnitRepair = (id, data) =>
+    apiClient.post(`/units/${id}/repairs`, data);
+export const updateUnitRepair = (repairId, data) =>
+    apiClient.put(`/units/repairs/${repairId}`, data);
+export const deleteUnitRepair = (repairId) =>
+    apiClient.delete(`/units/repairs/${repairId}`);
 // ----- Типы техники -----
 export const getUnitTypes = () => apiClient.get('/unit-types');
 export const createUnitType = (data) => apiClient.post('/unit-types', data);
