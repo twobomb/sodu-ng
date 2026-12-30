@@ -212,7 +212,10 @@ const num = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Number(v) || 0) : 0
 const blankPersonnel = () => ({
     list: 0,
     present: 0,
-    guard: Object.fromEntries(GUARD_FIELDS.map(([k]) => [k, 0])),
+    guard: {
+        ...Object.fromEntries(GUARD_FIELDS.map(([k]) => [k, 0])),
+        [GUARD_GAS_FIELD[0]]: 0,
+    },
     absent: Object.fromEntries(ABSENT_FIELDS.map(([k]) => [k, 0])),
     cgps: CGPS_NAMES.map((name) => ({ name, created: 0, list: 0, present: 0 })),
     sizod: {
@@ -231,6 +234,7 @@ const composePersonnel = (saved) => {
     out.present = num(src.present);
     if (src.guard) {
         for (const [k] of GUARD_FIELDS) out.guard[k] = num(src.guard[k]);
+        out.guard[GUARD_GAS_FIELD[0]] = num(src.guard[GUARD_GAS_FIELD[0]]);
     }
     if (src.absent) {
         for (const [k] of ABSENT_FIELDS) out.absent[k] = num(src.absent[k]);
