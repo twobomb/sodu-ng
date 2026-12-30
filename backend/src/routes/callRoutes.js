@@ -12,6 +12,7 @@ const {
     updateCall,
     deleteCall,
     restoreCall,
+    hardDeleteCall,
     updateCallIdentity,
     updateCallCloseDate,
     setCallStatus,
@@ -102,6 +103,8 @@ router.put('/:id/close-date', requirePermission('calls.edit_close_date'), update
 router.delete('/:id', requirePermission('calls.delete'), deleteCall);
 // Восстановление удалённого вызова — только с правом calls.restore
 router.post('/:id/restore', requirePermission('calls.restore'), restoreCall);
+// Безвозвратное удаление вызова из раздела «Удалённые» — только с правом calls.hard_delete
+router.delete('/:id/hard', requirePermission('calls.hard_delete'), hardDeleteCall);
 router.get('/:id/departments', requirePermission('calls.view'), getCallDepartments);
 // История редактирования карточки — только просмотр
 router.get('/:id/history', requirePermission('calls.view'), getCallHistory);

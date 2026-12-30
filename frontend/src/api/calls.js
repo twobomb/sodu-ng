@@ -11,6 +11,7 @@ export const updateCallIdentity = (id, data) => apiClient.put(`/calls/${id}/iden
 // Дата закрытия вызова (только если она уже установлена, право calls.edit_close_date)
 export const updateCallCloseDate = (id, data) => apiClient.put(`/calls/${id}/close-date`, data);
 export const deleteCall = (id) => apiClient.delete(`/calls/${id}`);
+export const hardDeleteCall = (id) => apiClient.delete(`/calls/${id}/hard`);
 export const restoreCall = (id) => apiClient.post(`/calls/${id}/restore`);
 // Цвета вызова: список (системные + дополнительные) и управление дополнительными
 export const getCallColors = () => apiClient.get('/call-colors');

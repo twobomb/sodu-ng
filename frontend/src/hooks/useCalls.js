@@ -116,6 +116,15 @@ export const useRestoreCall = () => {
     });
 };
 
+// Безвозвратное удаление вызова из раздела «Удалённые» (право calls.hard_delete)
+export const useHardDeleteCall = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (id) => api.hardDeleteCall(id),
+        onSuccess: () => invalidateCalls(qc),
+    });
+};
+
 // Изменение идентификатора (названия) и цвета вызова
 export const useUpdateCallIdentity = () => {
     const qc = useQueryClient();

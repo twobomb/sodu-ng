@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useLocation, useBlocker } from 'react-router-dom';
-import { useCall, useUpdateCall, useDeleteCall, useRestoreCall, useUpdateCallIdentity, useUpdateCallCloseDate, useSetCallStatus, useSetCallUnits, useAddCallEvent, useUpdateCallEvent, useDeleteCallEvent, useCallDepartments, useSetCallDepartments, useEventTemplates, useCreateEventTemplate, useDeleteEventTemplate, useObjectTemplates, useCreateObjectTemplate, useDeleteObjectTemplate, useRtpPositionTemplates, useCreateRtpPositionTemplate, useDeleteRtpPositionTemplate, useCallHistory } from '../../hooks/useCalls';
+import { useCall, useUpdateCall, useDeleteCall, useRestoreCall, useHardDeleteCall, useUpdateCallIdentity, useUpdateCallCloseDate, useSetCallStatus, useSetCallUnits, useAddCallEvent, useUpdateCallEvent, useDeleteCallEvent, useCallDepartments, useSetCallDepartments, useEventTemplates, useCreateEventTemplate, useDeleteEventTemplate, useObjectTemplates, useCreateObjectTemplate, useDeleteObjectTemplate, useRtpPositionTemplates, useCreateRtpPositionTemplate, useDeleteRtpPositionTemplate, useCallHistory } from '../../hooks/useCalls';
 import { useUnits, useUnitStatuses, useChangeUnitStatus, useAvailableCalls } from '../../hooks/useUnits';
 import { useDepartments } from '../../hooks/useDepartments';
 import { useAuth } from '../../context/AuthContext';
@@ -519,6 +519,7 @@ const CallDetail = () => {
     const updateCall = useUpdateCall();
     const deleteCall = useDeleteCall();
     const restoreCall = useRestoreCall();
+    const hardDeleteCall = useHardDeleteCall();
     const updateIdentity = useUpdateCallIdentity();
     const updateCloseDate = useUpdateCallCloseDate();
     const setStatus = useSetCallStatus();
@@ -572,6 +573,8 @@ const CallDetail = () => {
     const canDeleteCall = has('calls.delete');
     // Право восстановления удалённых вызовов
     const canRestoreCall = has('calls.restore');
+    // Право безвозвратного удаления вызовов из раздела «Удалённые»
+    const canHardDeleteCall = has('calls.hard_delete');
     // Право редактирования идентификатора и цвета вызова
     const canEditIdentity = has('calls.edit_identity') && callStatus !== 'deleted';
     // Право изменения установленной даты закрытия вызова
@@ -589,6 +592,8 @@ const CallDetail = () => {
     const [formError, setFormError] = useState('');
     // Подтверждение удаления вызова
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    // Подтверждение безвозвратного удаления вызова из БД
+    const [hardDeleteConfirmOpen, setHardDeleteConfirmOpen] = useState(false);
     // Диалог редактирования идентификатора/цвета вызова
     const [identityOpen, setIdentityOpen] = useState(false);
     const [identityError, setIdentityError] = useState('');
@@ -1342,7 +1347,7 @@ const CallDetail = () => {
                                             ),
                                     });
                                 }}
-                                disabled={restoreCall.isPending}
+                                disabled={restoreCall.isPending || hardDeleteCall.isPending}
                                 className="rounded-lg border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 hover:text-amber-900"
                                 title="Восстановить вызов"
                             >
@@ -1350,6 +1355,20 @@ const CallDetail = () => {
                                     ? <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                                     : <RotateCcw className="h-4 w-4 mr-2" />}
                                 Восстановить
+                            </Button>
+                        )}
+                        {callStatus === 'deleted' && canHardDeleteCall && (
+                            <Button
+                                variant="outline"
+                                onClick={() => {
+                                    setFormError('');
+                                    setHardDeleteConfirmOpen(true);
+                                }}
+                                disabled={hardDeleteCall.isPending || restoreCall.isPending}
+                                className="rounded-lg border-red-300 bg-red-50 text-red-700 hover:bg-red-100 hover:text-red-800"
+                                title="Удалить вызов безвозвратно из базы данных"
+                            >
+                                <Trash2 className="h-4 w-4 mr-2" /> Удалить безвозвратно
                             </Button>
                         )}
                         {canDeleteCall && callStatus !== 'deleted' && (
@@ -2221,6 +2240,54 @@ const CallDetail = () => {
                             className="bg-red-600 hover:bg-red-700 rounded-lg"
                         >
                             {deleteCall.isPending ? 'Удаление...' : 'Удалить'}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+
+            {/* Красное предупреждение о безвозвратном удалении вызова из БД */}
+            <AlertDialog
+                open={hardDeleteConfirmOpen}
+                onOpenChange={(o) => {
+                    if (!o && !hardDeleteCall.isPending) setHardDeleteConfirmOpen(false);
+                }}
+            >
+                <AlertDialogContent className="rounded-2xl border-2 border-red-300 bg-red-50">
+                    <AlertDialogHeader>
+                        <AlertDialogTitle className="text-red-700">
+                            Безвозвратное удаление вызова
+                        </AlertDialogTitle>
+                        <AlertDialogDescription className="text-red-800">
+                            Вызов {call.type || ''} {call.call_code || ''} будет удалён из базы данных
+                            без возможности восстановления. Все связанные данные (техника, события,
+                            доступы и история) также будут очищены из БД.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel
+                            className="rounded-lg"
+                            disabled={hardDeleteCall.isPending}
+                        >
+                            Отмена
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={(e) => {
+                                e.preventDefault();
+                                hardDeleteCall.mutate(call.id, {
+                                    onSuccess: () => navigate('/calls'),
+                                    onError: (err) => {
+                                        setHardDeleteConfirmOpen(false);
+                                        setFormError(
+                                            err?.response?.data?.error ||
+                                                'Ошибка безвозвратного удаления вызова'
+                                        );
+                                    },
+                                });
+                            }}
+                            disabled={hardDeleteCall.isPending}
+                            className="rounded-lg bg-red-600 hover:bg-red-700"
+                        >
+                            {hardDeleteCall.isPending ? 'Удаление...' : 'Удалить безвозвратно'}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>

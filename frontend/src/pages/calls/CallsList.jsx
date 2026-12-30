@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useCalls, useCreateCall, useRestoreCall } from '../../hooks/useCalls';
+import { useCalls, useCreateCall, useRestoreCall, useHardDeleteCall } from '../../hooks/useCalls';
 import { useCallTypes } from '../../hooks/useCallTypes';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useAuth } from '../../context/AuthContext';
@@ -32,6 +32,16 @@ import {
     NativeSelect,
     NativeSelectOption,
 } from '@/components/ui/native-select';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import DateRangeFilter from '../../components/calls/DateRangeFilter';
 import CallsColumnsDialog from '../../components/calls/CallsColumnsDialog';
 import { normalizeColumnsState, visibleColumnsOf } from '../../lib/callColumns';
@@ -45,6 +55,7 @@ import {
     Search,
     Siren,
     SlidersHorizontal,
+    Trash2,
 } from 'lucide-react';
 
 const PAGE_SIZES = [10, 25, 50, 100];
@@ -161,11 +172,16 @@ const CallsList = () => {
     const { user } = useAuth();
     const createCall = useCreateCall();
     const restoreCall = useRestoreCall();
+    const hardDeleteCall = useHardDeleteCall();
     const { data: callTypesData } = useCallTypes();
     const callTypes = Array.isArray(callTypesData?.types) ? callTypesData.types : [];
-    // Право видеть удалённые вызовы и восстанавливать их
+    // Право видеть удалённые вызовы: восстановление или безвозвратное удаление
     const canRestoreCalls = has('calls.restore');
+    const canHardDeleteCalls = has('calls.hard_delete');
+    const canViewDeletedCalls = canRestoreCalls || canHardDeleteCalls;
     const [restoreError, setRestoreError] = useState('');
+    const [hardDeleteTarget, setHardDeleteTarget] = useState(null);
+    const [hardDeleteError, setHardDeleteError] = useState('');
 
     // Персональные настройки храним отдельно для каждого пользователя
     const storageSuffix = user?.id || 'anonymous';
@@ -396,13 +412,13 @@ const CallsList = () => {
                 };
                 const isDeleted = call.status === 'deleted';
                 return (
-                    <span className="flex items-center gap-1.5 min-w-0 max-w-full">
+                    <span className="flex items-center gap-1.5 min-w-0 max-w-full flex-wrap">
                         <Badge className={`${meta.badge} text-white shrink-0`}>{meta.label}</Badge>
                         {isDeleted && canRestoreCalls && (
                             <Button
                                 variant="outline"
                                 size="sm"
-                                disabled={restoreCall.isPending}
+                                disabled={restoreCall.isPending || hardDeleteCall.isPending}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     setRestoreError('');
@@ -417,6 +433,23 @@ const CallsList = () => {
                                 title="Восстановить вызов"
                             >
                                 Восстановить
+                            </Button>
+                        )}
+                        {isDeleted && canHardDeleteCalls && (
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={hardDeleteCall.isPending || restoreCall.isPending}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    setHardDeleteError('');
+                                    setHardDeleteTarget(call);
+                                }}
+                                className="h-7 shrink-0 whitespace-nowrap rounded-lg border-red-300 bg-white/80 px-2 text-xs text-red-700 hover:bg-red-50"
+                                title="Удалить вызов безвозвратно"
+                            >
+                                <Trash2 className="h-3.5 w-3.5 mr-1" />
+                                Удалить безвозвратно
                             </Button>
                         )}
                     </span>
@@ -574,7 +607,7 @@ const CallsList = () => {
                         >
                             <NativeSelectOption value="all">Все статусы</NativeSelectOption>
                             {Object.entries(CALL_STATUS_META)
-                                .filter(([value]) => value !== 'deleted' || canRestoreCalls)
+                                .filter(([value]) => value !== 'deleted' || canViewDeletedCalls)
                                 .map(([value, meta]) => (
                                     <NativeSelectOption key={value} value={value}>
                                         {meta.label}
@@ -665,6 +698,11 @@ const CallsList = () => {
                     {restoreError && (
                         <div className="mb-3 rounded-lg border border-red-200 bg-red-50 text-red-700 px-3 py-2 text-sm">
                             {restoreError}
+                        </div>
+                    )}
+                    {hardDeleteError && (
+                        <div className="mb-3 rounded-lg border border-red-200 bg-red-50 text-red-700 px-3 py-2 text-sm">
+                            {hardDeleteError}
                         </div>
                     )}
                     <div className="rounded-lg border border-slate-200 overflow-x-auto">
@@ -817,6 +855,58 @@ const CallsList = () => {
                 columns={columns}
                 onChange={setColumns}
             />
+
+            {/* Красное предупреждение о безвозвратном удалении вызова из БД */}
+            <AlertDialog
+                open={!!hardDeleteTarget}
+                onOpenChange={(o) => {
+                    if (!o && !hardDeleteCall.isPending) setHardDeleteTarget(null);
+                }}
+            >
+                <AlertDialogContent className="rounded-2xl border-2 border-red-300 bg-red-50">
+                    <AlertDialogHeader>
+                        <AlertDialogTitle className="text-red-700">
+                            Безвозвратное удаление вызова
+                        </AlertDialogTitle>
+                        <AlertDialogDescription className="text-red-800">
+                            Вызов {hardDeleteTarget?.type || ''} {hardDeleteTarget?.call_code || ''} будет
+                            удалён из базы данных без возможности восстановления. Все связанные данные
+                            (техника, события, доступы и история) также будут очищены из БД.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel
+                            className="rounded-lg"
+                            disabled={hardDeleteCall.isPending}
+                        >
+                            Отмена
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={(e) => {
+                                e.preventDefault();
+                                if (!hardDeleteTarget) return;
+                                hardDeleteCall.mutate(hardDeleteTarget.id, {
+                                    onSuccess: () => {
+                                        setHardDeleteTarget(null);
+                                        setHardDeleteError('');
+                                    },
+                                    onError: (err) => {
+                                        setHardDeleteError(
+                                            err?.response?.data?.error ||
+                                                'Ошибка безвозвратного удаления вызова'
+                                        );
+                                        setHardDeleteTarget(null);
+                                    },
+                                });
+                            }}
+                            disabled={hardDeleteCall.isPending}
+                            className="rounded-lg bg-red-600 hover:bg-red-700"
+                        >
+                            {hardDeleteCall.isPending ? 'Удаление...' : 'Удалить безвозвратно'}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     );
 };

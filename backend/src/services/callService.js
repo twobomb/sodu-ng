@@ -130,7 +130,8 @@ const getCalls = async (filters = {}, opts = {}) => {
     // Видимость по привязанным подразделениям.
     // can_view_all видит все вызовы (включая без привязки), остальные — только те,
     // в привязке которых есть хотя бы одно подразделение пользователя.
-    if (!opts.canViewAll && !(filters.status === CALL_STATUS_DELETED && opts.canRestore)) {
+    const canViewDeleted = opts.canViewDeleted ?? opts.canRestore;
+    if (!opts.canViewAll && !(filters.status === CALL_STATUS_DELETED && canViewDeleted)) {
         const deptIds = opts.departmentIds || [];
         conds.push(
             `EXISTS (SELECT 1 FROM call_departments cd WHERE cd.call_id = c.id AND cd.department_id = ANY($${i++}))`
@@ -148,7 +149,8 @@ const getCalls = async (filters = {}, opts = {}) => {
     const page = Math.max(1, parseInt(filters.page, 10) || 1);
 
     // Удалённые вызовы доступны только пользователям с правом восстановления
-    if (wantDeleted && !opts.canRestore) {
+    // или безвозвратного удаления.
+    if (wantDeleted && !canViewDeleted) {
         return { items: [], total: 0, page, pageSize };
     }
 
@@ -742,6 +744,22 @@ const restoreCall = async (id) => {
 };
 
 // ============================================================
+// БЕЗВОЗВРАТНОЕ УДАЛЕНИЕ ВЫЗОВА
+// Физически удаляет запись только из статуса «Удалён».
+// Связанные call_units / call_events / call_departments / call_history
+// удаляются каскадно (ON DELETE CASCADE), units.call_id обнуляется (SET NULL).
+// ============================================================
+const hardDeleteCall = async (id) => {
+    const res = await pool.query(
+        `DELETE FROM calls
+         WHERE id = $1 AND status = $2
+         RETURNING id`,
+        [id, CALL_STATUS_DELETED]
+    );
+    return res.rowCount > 0;
+};
+
+// ============================================================
 // ИДЕНТИФИКАТОР И ЦВЕТ ВЫЗОВА (ручное редактирование)
 // ============================================================
 const updateCallIdentity = async (id, { call_code, color }) => {
@@ -770,6 +788,7 @@ module.exports = {
     updateCall,
     deleteCall,
     restoreCall,
+    hardDeleteCall,
     updateCallIdentity,
     updateCallCloseDate,
     setCallStatus,

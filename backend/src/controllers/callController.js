@@ -240,8 +240,12 @@ const getCalls = asyncHandler(async (req, res) => {
         const result = await callService.getCalls(filters, {
             canViewAll: req.user.can_view_all,
             departmentIds: await callService.getUserDepartmentIds(req.user.id),
-            // Право видеть/восстанавливать удалённые вызовы
+            // Право видеть/восстанавливать удалённые вызовы и право их
+            // безвозвратно удалять
             canRestore: callExistsPermission(req, 'calls.restore'),
+            canViewDeleted:
+                callExistsPermission(req, 'calls.restore') ||
+                callExistsPermission(req, 'calls.hard_delete'),
         });
         res.json(result);
     } catch (err) {
@@ -303,8 +307,12 @@ const getCallById = asyncHandler(async (req, res) => {
         if (!call) return res.status(404).json({ error: 'Вызов не найден' });
 
         // Доступ к карточке: can_view_all видит всё, остальные — по привязанным подразделениям.
-        // Удалённый вызов доступен пользователям с правом восстановления — независимо от привязки.
-        const canSeeDeleted = call.status === 'deleted' && callExistsPermission(req, 'calls.restore');
+        // Удалённый вызов доступен пользователям с правом восстановления
+        // или безвозвратного удаления — независимо от привязки.
+        const canSeeDeleted = call.status === 'deleted' && (
+            callExistsPermission(req, 'calls.restore') ||
+            callExistsPermission(req, 'calls.hard_delete')
+        );
         if (!req.user.can_view_all && !canSeeDeleted) {
             const depts = await callService.getUserDepartmentIds(req.user.id);
             const vis = await pool.query(
@@ -876,7 +884,10 @@ const getCallHistory = asyncHandler(async (req, res) => {
 
         // Доступ к карточке проверяем так же, как в getCallById
         // (удалённый вызов доступен пользователям с правом восстановления)
-        const canSeeDeletedHistory = call.status === 'deleted' && callExistsPermission(req, 'calls.restore');
+        const canSeeDeletedHistory = call.status === 'deleted' && (
+            callExistsPermission(req, 'calls.restore') ||
+            callExistsPermission(req, 'calls.hard_delete')
+        );
         if (!req.user.can_view_all && !canSeeDeletedHistory) {
             const depts = await callService.getUserDepartmentIds(req.user.id);
             const vis = await pool.query(
@@ -910,6 +921,45 @@ const fmtCallCreatedAt = (ts) => {
     const d = new Date(new Date(ts).getTime() + CALL_TZ_OFFSET_MS);
     const p = (n) => String(n).padStart(2, '0');
     return `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)}.${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+};
+
+// Системное сообщение в «Общий» чат об удалении вызова.
+// Ошибка чата не должна ломать само удаление.
+const sendCallDeletedChatMessage = async ({ io, req, call, verb }) => {
+    const id = call.id;
+    try {
+        const generalRes = await pool.query(
+            `SELECT id FROM conversations WHERE system_key = 'general' LIMIT 1`
+        );
+        const generalId = generalRes.rows[0]?.id;
+        if (!generalId) return;
+
+        await pool.query(
+            `INSERT INTO conversation_members (conversation_id, user_id, role)
+             VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING`,
+            [generalId, req.user.id]
+        );
+
+        const address = String(call.address || '').trim();
+        let content = `Пользователь ${req.user.username} ${verb} вызов`;
+        if (call.type) content += ` ${call.type}`;
+        if (call.call_code) content += ` ${call.call_code}`;
+        const created = fmtCallCreatedAt(call.created_at);
+        if (created) content += `, создан ${created}`;
+        if (address) content += `, (${address})`;
+
+        const msg = await messageService.createSystemMessage({
+            conversationId: generalId,
+            actorId: req.user.id,
+            content,
+        });
+        const full = await messageService.getMessageById(msg.id);
+        if (io && full) io.emit('chat:message', full);
+    } catch (chatErr) {
+        logger.error(`Ошибка сообщения в чат при удалении вызова ${id}: ` + chatErr.message, {
+            stack: chatErr.stack,
+        });
+    }
 };
 
 const deleteCall = asyncHandler(async (req, res) => {
@@ -948,39 +998,7 @@ const deleteCall = asyncHandler(async (req, res) => {
         const io = req.app.get('io');
 
         // Системное сообщение в «Общий» чат — не должно ломать удаление
-        try {
-            const generalRes = await pool.query(
-                `SELECT id FROM conversations WHERE system_key = 'general' LIMIT 1`
-            );
-            const generalId = generalRes.rows[0]?.id;
-            if (generalId) {
-                await pool.query(
-                    `INSERT INTO conversation_members (conversation_id, user_id, role)
-                     VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING`,
-                    [generalId, req.user.id]
-                );
-
-                const address = String(call.address || '').trim();
-                let content = `Пользователь ${req.user.username} удалил вызов`;
-                if (call.type) content += ` ${call.type}`;
-                if (call.call_code) content += ` ${call.call_code}`;
-                const created = fmtCallCreatedAt(call.created_at);
-                if (created) content += `, создан ${created}`;
-                if (address) content += `, (${address})`;
-
-                const msg = await messageService.createSystemMessage({
-                    conversationId: generalId,
-                    actorId: req.user.id,
-                    content,
-                });
-                const full = await messageService.getMessageById(msg.id);
-                if (io && full) io.emit('chat:message', full);
-            }
-        } catch (chatErr) {
-            logger.error(`Ошибка сообщения в чат при удалении вызова ${id}: ` + chatErr.message, {
-                stack: chatErr.stack,
-            });
-        }
+        await sendCallDeletedChatMessage({ io, req, call, verb: 'удалил' });
 
         emitForceRefresh(io, 'calls');
         res.json({ ok: true });
@@ -990,6 +1008,51 @@ const deleteCall = asyncHandler(async (req, res) => {
             user: req.user?.id,
         });
         res.status(500).json({ error: err.message || 'Ошибка удаления вызова' });
+    }
+});
+
+// ============================================================
+// DELETE /api/calls/:id/hard — безвозвратное удаление вызова
+// (право calls.hard_delete). Только для вызовов из статуса «Удалён».
+// Запись физически удаляется из БД, восстановление невозможно.
+// ============================================================
+const hardDeleteCall = asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    try {
+        const call = await callService.getCallById(id);
+        if (!call) return res.status(404).json({ error: 'Вызов не найден' });
+        if (call.status !== 'deleted') {
+            return res.status(400).json({
+                error: 'Безвозвратно удалить можно только вызов из раздела «Удалённые»',
+            });
+        }
+
+        const deleted = await callService.hardDeleteCall(id);
+        if (!deleted) {
+            return res.status(404).json({ error: 'Вызов не найден или уже удалён' });
+        }
+
+        logger.info(`Вызов безвозвратно удалён: ${id}`, {
+            callId: id,
+            callCode: call.call_code,
+            userId: req.user.id,
+            username: req.user.username,
+        });
+
+        const io = req.app.get('io');
+
+        // Системное сообщение в «Общий» чат — как при обычном удалении,
+        // но с пометкой «БЕЗВОЗВРАТНО»
+        await sendCallDeletedChatMessage({ io, req, call, verb: 'БЕЗВОЗВРАТНО удалил' });
+
+        emitForceRefresh(io, 'calls');
+        res.json({ ok: true });
+    } catch (err) {
+        logger.error(`Ошибка безвозвратного удаления вызова ${id}: ` + err.message, {
+            stack: err.stack,
+            user: req.user?.id,
+        });
+        res.status(500).json({ error: err.message || 'Ошибка безвозвратного удаления вызова' });
     }
 });
 
@@ -1172,6 +1235,7 @@ module.exports = {
     updateCall,
     deleteCall,
     restoreCall,
+    hardDeleteCall,
     updateCallIdentity,
     updateCallCloseDate,
     setCallStatus,
