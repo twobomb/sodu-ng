@@ -13,6 +13,8 @@ export const getUnitsGrid = (sort = 'default') =>
 export const getAvailableCalls = () => apiClient.get('/units/calls-available');
 export const updateUnitMetrics = (id, data) =>
     apiClient.post(`/units/${id}/metrics`, data);
+export const updateUnitSquad = (id, data) =>
+    apiClient.post(`/units/${id}/squad`, data);
 export const reorderUnits = (unitIds) =>
     apiClient.put('/units/order', { unit_ids: unitIds });
 export const getGlobalHistory = (params = {}) =>

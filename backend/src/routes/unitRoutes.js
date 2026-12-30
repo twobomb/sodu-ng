@@ -10,6 +10,7 @@ const {
     updateUnit,
     changeStatus,
     updateMetrics,
+    updateSquad,
     reorderUnits,
     getAvailableCalls,
     deleteUnit,
@@ -66,6 +67,11 @@ router.post(
     '/:id/metrics',
     requirePermission('units.update_metrics'),
     updateMetrics
+);
+router.post(
+    '/:id/squad',
+    requirePermission('units.update_metrics'),
+    updateSquad
 );
 // Сортировка техники в подразделении (перетаскивание) — ДО /:id
 router.put('/order', requirePermission('units.update'), reorderUnits);

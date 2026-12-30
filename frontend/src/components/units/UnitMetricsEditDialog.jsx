@@ -11,13 +11,6 @@ import {
     DialogFooter,
 } from '@/components/ui/dialog';
 import { useUpdateUnitMetrics } from '../../hooks/useUnits';
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/components/ui/select';
 
 // Поля показателей техники: ключ → подпись и единица измерения
 const METRIC_FIELDS = [
@@ -40,8 +33,6 @@ const UnitMetricsEditDialog = ({ open, onOpenChange, unit }) => {
                 const v = unit[f.key];
                 init[f.key] = v == null || v === '' ? '' : String(v);
             }
-            // Отделение (редактируется вместе с показателями)
-            init.squad_number = unit.squad_number == null ? '' : String(unit.squad_number);
             // eslint-disable-next-line react-hooks/set-state-in-effect
             setForm(init);
             setError('');
@@ -55,8 +46,6 @@ const UnitMetricsEditDialog = ({ open, onOpenChange, unit }) => {
     const handleSubmit = () => {
         setError('');
         const payload = {};
-        const squadRaw = String(form.squad_number ?? '').trim();
-        payload.squad_number = squadRaw === '' ? null : Number(squadRaw);
         for (const f of METRIC_FIELDS) {
             const raw = (form[f.key] ?? '').toString().trim().replace(',', '.');
             if (raw === '') {
@@ -94,26 +83,6 @@ const UnitMetricsEditDialog = ({ open, onOpenChange, unit }) => {
                 </DialogHeader>
 
                 <div className="space-y-4 py-2">
-                    <div className="space-y-1.5">
-                        <Label htmlFor="squad_number">Отделение</Label>
-                        <Select
-                            value={String(form.squad_number ?? '')}
-                            onValueChange={(v) => handleChange('squad_number', v === 'none' ? '' : v)}
-                        >
-                            <SelectTrigger id="squad_number" className="rounded-lg">
-                                <SelectValue placeholder="Не задано" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="none">Не задано</SelectItem>
-                                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                                    <SelectItem key={n} value={String(n)}>
-                                        Отделение №{n}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </div>
-
                     <div className="grid grid-cols-2 gap-4">
                         {METRIC_FIELDS.map((f) => (
                             <div key={f.key} className="space-y-1.5">

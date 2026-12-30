@@ -79,6 +79,10 @@ const createUnit = async (data, actorId) => {
         show_in_grid,
     } = data;
 
+    if (!type_id) {
+        throw new Error('Тип техники обязателен');
+    }
+
     const id = uuidv4();
     const client = await pool.connect();
 
@@ -135,6 +139,10 @@ const createUnit = async (data, actorId) => {
 // Статус меняется ОТДЕЛЬНО через changeStatus()
 // ============================================================
 const updateUnit = async (id, data, actorId = null) => {
+    if (data.type_id !== undefined && !data.type_id) {
+        throw new Error('Тип техники обязателен');
+    }
+
     const fields = [];
     const values = [];
     let idx = 1;
@@ -348,16 +356,6 @@ const updateMetrics = async (unitId, values, actorId) => {
     const historyRows = [];
     let idx = 1;
 
-    // Отделение — не показатель: сохраняется вместе с показателями,
-    // но в историю показателей не пишется.
-    if (values.squad_number !== undefined) {
-        const sq = values.squad_number === '' || values.squad_number === null
-            ? null
-            : Number(values.squad_number);
-        fields.push(`squad_number = $${idx++}`);
-        params.push(Number.isInteger(sq) ? sq : null);
-    }
-
     for (const [col, metric] of METRICS) {
         if (values[col] === undefined) continue;
         const v = values[col] === '' || values[col] === null ? null : Number(values[col]);
@@ -382,6 +380,22 @@ const updateMetrics = async (unitId, values, actorId) => {
             r
         );
     }
+
+    return getUnitById(unitId);
+};
+
+const updateSquad = async (unitId, squadNumber) => {
+    const sq = squadNumber === null || squadNumber === undefined || squadNumber === ''
+        ? null
+        : Number(squadNumber);
+
+    const res = await pool.query(
+        `UPDATE units SET squad_number = $1, updated_at = NOW()
+         WHERE id = $2
+         RETURNING id`,
+        [Number.isInteger(sq) ? sq : null, unitId]
+    );
+    if (!res.rows.length) return null;
 
     return getUnitById(unitId);
 };
@@ -748,6 +762,7 @@ module.exports = {
     updateUnit,
     changeStatus,
     updateMetrics,
+    updateSquad,
     getUnitMetricsHistory,
     getAvailableCalls,
     deleteUnit,

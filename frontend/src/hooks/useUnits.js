@@ -233,6 +233,19 @@ export const useUpdateUnitMetrics = () => {
     });
 };
 
+// Номер отделения техники (меняется отдельно от показателей)
+export const useUpdateUnitSquad = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, data }) => api.updateUnitSquad(id, data),
+        onSuccess: () => {
+            qc.invalidateQueries(['units']);
+            qc.invalidateQueries(['units-grid']);
+            qc.invalidateQueries(['unit', undefined]);
+        },
+    });
+};
+
 // Переупорядочивание техники внутри подразделения
 export const useReorderUnits = () => {
     const qc = useQueryClient();

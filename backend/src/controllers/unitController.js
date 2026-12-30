@@ -38,7 +38,7 @@ const UNIT_DATE_FIELDS = [
 const createUnitSchema = Joi.object({
     name: Joi.string().min(2).max(200).required(),
     plate_number: Joi.string().allow('', null).max(50),
-    type_id: Joi.string().uuid().allow(null),
+    type_id: Joi.string().uuid().required(),
     status_id: Joi.string().uuid().allow(null),
     department_id: Joi.string().uuid().required(),
     squad_number: Joi.number().integer().min(1).max(10).allow(null),
@@ -48,7 +48,7 @@ const createUnitSchema = Joi.object({
 const updateUnitSchema = Joi.object({
     name: Joi.string().min(2).max(200),
     plate_number: Joi.string().allow('', null).max(50),
-    type_id: Joi.string().uuid().allow(null),
+    type_id: Joi.string().uuid().required(),
     department_id: Joi.string().uuid(),
     show_in_grid: Joi.boolean(),
 });
@@ -72,13 +72,16 @@ const changeStatusSchema = Joi.object({
 });
 
 const updateMetricsSchema = Joi.object({
-    // Отделение (номер отделения/расчёта) редактируется вместе с показателями
-    squad_number: Joi.number().integer().min(1).max(10).allow(null),
+    // Только показатели. Отделение меняется отдельным запросом /:id/squad
     fuel_gasoline: Joi.alternatives().try(Joi.number().min(0), Joi.string().allow('', null)).allow(null).empty(''),
     fuel_diesel: Joi.alternatives().try(Joi.number().min(0), Joi.string().allow('', null)).allow(null).empty(''),
     foam_agent: Joi.alternatives().try(Joi.number().min(0), Joi.string().allow('', null)).allow(null).empty(''),
     powder: Joi.alternatives().try(Joi.number().min(0), Joi.string().allow('', null)).allow(null).empty(''),
     mileage: Joi.alternatives().try(Joi.number().min(0), Joi.string().allow('', null)).allow(null).empty(''),
+});
+
+const updateSquadSchema = Joi.object({
+    squad_number: Joi.number().integer().min(1).max(10).allow(null).required(),
 });
 
 const reorderUnitsSchema = Joi.object({
@@ -702,6 +705,42 @@ const updateMetrics = asyncHandler(async (req, res) => {
 });
 
 // ============================================================
+// POST /api/units/:id/squad — изменение только отделения
+// ============================================================
+const updateSquad = asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const { error, value } = updateSquadSchema.validate(req.body);
+    if (error) return res.status(400).json({ error: error.details[0].message });
+
+    try {
+        const existing = await unitService.getUnitById(id);
+        if (!existing) return res.status(404).json({ error: 'Техника не найдена' });
+
+        const user = req.user;
+        if (!user.can_view_all) {
+            const depts = await getUserDepartmentIds(user.id);
+            if (!depts.includes(existing.department_id)) {
+                return res.status(403).json({ error: 'Нет доступа к этой технике' });
+            }
+        }
+
+        const updated = await unitService.updateSquad(id, value.squad_number);
+        if (!updated) return res.status(404).json({ error: 'Техника не найдена' });
+
+        const io = req.app.get('io');
+        if (io) emitForceRefresh(io, 'units');
+        res.json(updated);
+    } catch (err) {
+        logger.error(`Ошибка изменения отделения техники ${id}: ` + err.message, {
+            stack: err.stack,
+            body: req.body,
+            user: req.user?.id,
+        });
+        res.status(500).json({ error: err.message || 'Ошибка изменения отделения' });
+    }
+});
+
+// ============================================================
 // PUT /api/units/order — порядок техники в подразделении
 // ============================================================
 const reorderUnits = asyncHandler(async (req, res) => {
@@ -758,6 +797,7 @@ module.exports = {
     updateUnit,
     changeStatus,
     updateMetrics,
+    updateSquad,
     getAvailableCalls,
     deleteUnit,
     reorderUnits,

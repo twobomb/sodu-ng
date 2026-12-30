@@ -17,7 +17,6 @@ import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import {
     Select,
     SelectContent,
@@ -49,11 +48,15 @@ import {
     MousePointer2,
     Users,
     Wrench,
+    AlertTriangle,
+    Building2,
+    Truck,
 } from 'lucide-react';
 import UnitForm from '../../components/UnitForm';
 import SearchableSelect from '@/components/ui/searchable-select';
 import UnitMetricsHistoryDialog from '../../components/units/UnitMetricsHistoryDialog';
 import UnitMetricsEditDialog from '../../components/units/UnitMetricsEditDialog';
+import UnitSquadEditDialog from '../../components/units/UnitSquadEditDialog';
 import UnitStatusDialog from '../../components/units/UnitStatusDialog';
 import UnitRepairsDialog from '../../components/units/UnitRepairsDialog';
 import UnitPersonnelDialog from '../../components/units/UnitPersonnelDialog';
@@ -119,6 +122,10 @@ const UnitsList = () => {
     }, [deptData, user]);
     const statusList = asArray(statuses);
     const types = asArray(typesData);
+    const unitsWithoutType = useMemo(
+        () => units.filter((unit) => !unit.type_id),
+        [units]
+    );
 
     const canEdit = has('units.update');
     const canDelete = has('units.delete');
@@ -149,6 +156,7 @@ const UnitsList = () => {
     const [formError, setFormError] = useState('');
     const [metricsUnit, setMetricsUnit] = useState(null);
     const [metricsEditUnit, setMetricsEditUnit] = useState(null);
+    const [squadEditUnit, setSquadEditUnit] = useState(null);
     const [statusUnit, setStatusUnit] = useState(null);
     const [statusError, setStatusError] = useState('');
     const [repairsUnit, setRepairsUnit] = useState(null);
@@ -395,6 +403,22 @@ const UnitsList = () => {
                 )}
             </div>
 
+            {unitsWithoutType.length > 0 && (
+                <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 shadow-sm">
+                    <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                    <div className="min-w-0 space-y-0.5">
+                        <p className="font-semibold">
+                            У {unitsWithoutType.length} ед. техники не указан тип
+                        </p>
+                        <p className="text-sm text-amber-800">
+                            {canEdit
+                                ? 'Откройте карточку техники и выберите тип — без типа сохранение будет недоступно.'
+                                : 'Обратитесь к пользователю с правом редактирования техники, чтобы указать тип.'}
+                        </p>
+                    </div>
+                </div>
+            )}
+
             {/* Фильтры */}
             <div className="flex flex-wrap gap-4 items-center bg-white p-4 rounded-xl shadow-sm">
                 <div className="relative flex-1 min-w-[200px]">
@@ -473,7 +497,10 @@ const UnitsList = () => {
                         {groups.map((g) => (
                             <div key={g.id} className="bg-white rounded-xl shadow-sm overflow-hidden">
                                 <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-                                    <h3 className="font-semibold text-slate-800">{g.name}</h3>
+                                    <h3 className="flex items-center gap-2 font-semibold text-slate-800">
+                                        <Building2 className="h-4 w-4 text-sky-600" />
+                                        {g.name}
+                                    </h3>
                                     <span className="text-xs text-slate-400">{g.units.length} ед.</span>
                                 </div>
                                 <div className="p-3 space-y-2">
@@ -486,67 +513,90 @@ const UnitsList = () => {
                                             onReorder={handleReorder}
                                         >
                                             <div className="flex-1 flex items-center justify-between gap-3 min-w-0">
-                                                <div className="min-w-0">
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="font-medium text-slate-800 truncate">
-                                                            {unit.name}
+                                                <div className="flex min-w-0 flex-1 items-center gap-3">
+                                                    <div
+                                                        className={`flex min-h-[46px] w-[84px] shrink-0 self-stretch items-center justify-center rounded-lg border px-1.5 py-1 ${
+                                                            unit.type_id
+                                                                ? 'border-orange-200 bg-orange-50 text-orange-700'
+                                                                : 'border-red-200 bg-red-50 text-red-600'
+                                                        }`}
+                                                        title={unit.type_name || 'Тип техники не указан'}
+                                                    >
+                                                        <span className="whitespace-normal break-words text-center font-mono text-base font-bold leading-tight">
+                                                            {unit.type_short_name || '—'}
                                                         </span>
-                                                        {unit.show_in_grid === false && (
-                                                            <span title="Скрыта из сетки">
-                                                                <EyeOff className="h-3.5 w-3.5 text-slate-400" />
-                                                            </span>
-                                                        )}
                                                     </div>
-                                                    <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
-                                                        {unit.type_short_name && (
-                                                            <Badge
-                                                                variant="outline"
-                                                                className="font-mono text-xs"
-                                                                title={unit.type_name}
-                                                            >
-                                                                {unit.type_short_name}
-                                                            </Badge>
-                                                        )}
-                                                        <span className="font-mono">{unit.plate_number || '—'}</span>
-                                                        {unit.squad_number && (
-                                                            <span
-                                                                className="text-slate-500"
-                                                                title="Отделение"
-                                                            >
-                                                                Отделение №{unit.squad_number}
+                                                    <div className="min-w-0">
+                                                        <div className="flex items-center gap-2">
+                                                            <Truck className="h-4 w-4 shrink-0 text-slate-400" />
+                                                            <span className="font-medium text-slate-800 truncate">
+                                                                {unit.name}
                                                             </span>
-                                                        )}
+                                                            {unit.show_in_grid === false && (
+                                                                <span title="Скрыта из сетки">
+                                                                    <EyeOff className="h-3.5 w-3.5 text-slate-400" />
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
+                                                            <span className="font-mono">{unit.plate_number || '—'}</span>
+                                                        </div>
                                                     </div>
                                                 </div>
                                                 <div className="flex items-center gap-1 flex-shrink-0">
-{unit.status_id ? (
+                                                    {canEditMetrics ? (
                                                         <button
                                                             type="button"
-                                                            disabled={!canChangeStatus}
-                                                            onClick={() => {
-                                                                setStatusError('');
-                                                                setStatusUnit(unit);
-                                                            }}
-                                                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-white transition-opacity ${
-                                                                canChangeStatus
-                                                                    ? 'hover:opacity-90 cursor-pointer'
-                                                                    : 'cursor-default'
-                                                            }`}
-                                                            style={{ backgroundColor: unit.status_color }}
-                                                            title={
-                                                                canChangeStatus
-                                                                    ? 'Нажмите, чтобы сменить статус'
-                                                                    : unit.status_name
-                                                            }
+                                                            onClick={() => setSquadEditUnit(unit)}
+                                                            className="group mr-1 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-sm font-semibold text-slate-700 transition-colors hover:border-orange-200 hover:bg-orange-50 hover:text-orange-700"
+                                                            title="Нажмите, чтобы изменить отделение"
                                                         >
-                                                            <span>{unit.status_short_name}</span>
-                                                            {canChangeStatus && (
-                                                                <MousePointer2 className="h-3 w-3 opacity-70" />
-                                                            )}
+                                                            <span>
+                                                                {unit.squad_number
+                                                                    ? `Отделение №${unit.squad_number}`
+                                                                    : 'Отделение не указано'}
+                                                            </span>
+                                                            <Edit className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100" />
                                                         </button>
                                                     ) : (
-                                                        <span className="text-slate-400 text-sm">—</span>
+                                                        <span className="mr-1 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-sm font-semibold text-slate-700">
+                                                            {unit.squad_number
+                                                                ? `Отделение №${unit.squad_number}`
+                                                                : 'Отделение не указано'}
+                                                        </span>
                                                     )}
+                                                    <div className="w-[200px] flex-shrink-0">
+                                                        {unit.status_id ? (
+                                                            <button
+                                                                type="button"
+                                                                disabled={!canChangeStatus}
+                                                                onClick={() => {
+                                                                    setStatusError('');
+                                                                    setStatusUnit(unit);
+                                                                }}
+                                                                className={`inline-flex h-7 w-full items-center justify-center gap-1.5 px-2.5 rounded-md text-xs font-medium text-white transition-opacity ${
+                                                                    canChangeStatus
+                                                                        ? 'hover:opacity-90 cursor-pointer'
+                                                                        : 'cursor-default'
+                                                                }`}
+                                                                style={{ backgroundColor: unit.status_color }}
+                                                                title={
+                                                                    canChangeStatus
+                                                                        ? 'Нажмите, чтобы сменить статус'
+                                                                        : unit.status_name
+                                                                }
+                                                            >
+                                                                <span className="truncate">{unit.status_short_name}</span>
+                                                                {canChangeStatus && (
+                                                                    <MousePointer2 className="h-3 w-3 shrink-0 opacity-70" />
+                                                                )}
+                                                            </button>
+                                                        ) : (
+                                                            <span className="flex h-7 w-full items-center justify-center text-sm text-slate-400">
+                                                                —
+                                                            </span>
+                                                        )}
+                                                    </div>
 {canViewPersonnel && (
                                                         <Button
                                                             variant="ghost"
@@ -682,6 +732,14 @@ const UnitsList = () => {
                     if (!open) setMetricsEditUnit(null);
                 }}
                 unit={metricsEditUnit}
+            />
+
+            <UnitSquadEditDialog
+                open={!!squadEditUnit}
+                onOpenChange={(open) => {
+                    if (!open) setSquadEditUnit(null);
+                }}
+                unit={squadEditUnit}
             />
 
             <UnitRepairsDialog

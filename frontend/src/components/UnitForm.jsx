@@ -38,6 +38,7 @@ const UnitForm = ({
                       isLoading,
                       departments,
                       isEdit = false,
+                      error = '',
                   }) => {
     const { data: typesRaw } = useUnitTypes();
     const { data: statusesRaw } = useUnitStatuses();
@@ -138,6 +139,10 @@ const UnitForm = ({
             setLocalError('Укажите название техники');
             return;
         }
+        if (!formData.type_id) {
+            setLocalError('Выберите тип техники');
+            return;
+        }
         if (!formData.department_id) {
             setLocalError('Выберите подразделение');
             return;
@@ -146,7 +151,7 @@ const UnitForm = ({
         const payload = {
             name: formData.name.trim(),
             plate_number: formData.plate_number.trim() || null,
-            type_id: formData.type_id || null,
+            type_id: formData.type_id,
             department_id: formData.department_id,
             show_in_grid: formData.show_in_grid,
         };
@@ -199,7 +204,9 @@ const UnitForm = ({
 
                         {/* Тип техники — SearchableSelect */}
                         <div className="space-y-2">
-                            <Label>Тип техники</Label>
+                            <Label>
+                                Тип техники <span className="text-red-500">*</span>
+                            </Label>
                             <SearchableSelect
                                 options={typeOptions}
                                 value={formData.type_id}
@@ -304,9 +311,9 @@ const UnitForm = ({
                         </div>
 
                         {/* Ошибка */}
-                        {localError && (
+                        {(localError || error) && (
                             <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg border border-red-200">
-                                {localError}
+                                {localError || error}
                             </div>
                         )}
                     </div>
